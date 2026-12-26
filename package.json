@@ -1,10 +1,10 @@
 {
-  "name": "markdown-explorer",
-  "version": "0.1.17",
-  "description": "Browse and read the markdown files in any directory, in your browser. Three panes: file tree, rendered document, heading outline.",
+  "name": "reviewdesk",
+  "version": "0.2.0",
+  "description": "Review and comment on the text files in a directory, in your browser, and hand the comments to Claude or the author.",
   "type": "module",
   "bin": {
-    "mdv": "bin/cli.js"
+    "reviewdesk": "bin/reviewdesk.js"
   },
   "engines": {
     "node": ">=20"
@@ -12,31 +12,33 @@
   "files": [
     "bin",
     "src",
-    "public"
+    "web",
+    "plugins"
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/luytbq/markdown-explorer.git"
+    "url": "git+https://github.com/luytbq/reviewdesk.git"
   },
-  "homepage": "https://github.com/luytbq/markdown-explorer#readme",
+  "homepage": "https://github.com/luytbq/reviewdesk#readme",
   "bugs": {
-    "url": "https://github.com/luytbq/markdown-explorer/issues"
+    "url": "https://github.com/luytbq/reviewdesk/issues"
   },
   "scripts": {
-    "start": "node bin/cli.js",
+    "start": "node bin/reviewdesk.js",
     "test": "node --test",
     "test:e2e": "playwright test",
     "vendor:mermaid": "node scripts/vendor-mermaid.mjs",
     "demo": "node scripts/record-demo.mjs",
-    "dev:link": "npm link && echo \"mdv now runs $(npm prefix -g)/bin/mdv --> $PWD/bin/cli.js\"",
-    "dev:unlink": "npm uninstall -g markdown-explorer && npm install -g markdown-explorer"
+    "dev:link": "npm link && echo \"reviewdesk now runs $(npm prefix -g)/bin/reviewdesk --> $PWD/bin/reviewdesk.js\"",
+    "dev:unlink": "npm uninstall -g reviewdesk"
   },
   "keywords": [
+    "review",
+    "comments",
     "markdown",
-    "viewer",
-    "preview",
-    "cli",
-    "mermaid"
+    "code-review",
+    "claude",
+    "cli"
   ],
   "license": "MIT",
   "dependencies": {

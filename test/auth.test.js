@@ -5,10 +5,10 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createAuth } from '../src/auth.js';
-import { resolveRoot } from '../src/paths.js';
-import { createApp, listen } from '../src/server.js';
-import { clearTreeCache } from '../src/tree.js';
+import { createAuth } from '../src/server/auth.js';
+import { resolveRoot } from '../src/workspace/paths.js';
+import { createApp, listen } from '../src/server/server.js';
+import { clearTreeCache } from '../src/workspace/tree.js';
 
 const pkg = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -61,7 +61,7 @@ const signIn = (port, password, { prefix = '', headers = {} } = {}) =>
 const sessionOf = (res) => res.headers['set-cookie'][0].split(';')[0];
 
 async function start(opts = {}) {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-auth-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-auth-'));
   const root = await resolveRoot(tmp);
   await fs.mkdir(path.join(root, 'img'));
   await fs.writeFile(path.join(root, 'README.md'), '# Hello\n');
@@ -166,7 +166,7 @@ test('--password', async (t) => {
     assert.match(cookie, /; HttpOnly/);
     assert.match(cookie, /; SameSite=Lax/);
     assert.match(cookie, /; Path=\/;/);
-    assert.match(cookie, /^mdx-session-\d+=/);
+    assert.match(cookie, /^rd-session-\d+=/);
 
     const session = sessionOf(res);
     assert.equal((await request(port, '/api/tree', { headers: { Cookie: session } })).status, 200);
@@ -180,7 +180,7 @@ test('--password', async (t) => {
   });
 
   await t.test('a forged token is not a session', async () => {
-    const forged = await request(port, '/api/tree', { headers: { Cookie: `mdx-session-${port}=forged` } });
+    const forged = await request(port, '/api/tree', { headers: { Cookie: `rd-session-${port}=forged` } });
     assert.equal(forged.status, 401);
   });
 

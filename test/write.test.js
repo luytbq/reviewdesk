@@ -5,10 +5,10 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { resolveRoot } from '../src/paths.js';
-import { createApp, listen } from '../src/server.js';
-import { clearTreeCache } from '../src/tree.js';
-import { applyEol, atomicWrite, detectEol, fileVersion } from '../src/write.js';
+import { resolveRoot } from '../src/workspace/paths.js';
+import { createApp, listen } from '../src/server/server.js';
+import { clearTreeCache } from '../src/workspace/tree.js';
+import { applyEol, atomicWrite, detectEol, fileVersion } from '../src/workspace/write.js';
 
 const pkg = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -45,7 +45,7 @@ function rawPut(port, reqPath, { headers = {}, body = '' } = {}) {
 }
 
 async function fixture() {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-write-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-write-'));
   const root = await resolveRoot(tmp);
   await fs.mkdir(path.join(root, 'docs'), { recursive: true });
   await fs.writeFile(path.join(root, 'README.md'), '# Hello\n\n<!-- a note to self -->\n');

@@ -16,9 +16,9 @@ import { fileURLToPath } from 'node:url';
 
 import { chromium } from '@playwright/test';
 
-import { resolveRoot } from '../src/paths.js';
-import { createApp, listen } from '../src/server.js';
-import { clearTreeCache } from '../src/tree.js';
+import { resolveRoot } from '../src/workspace/paths.js';
+import { createApp, listen } from '../src/server/server.js';
+import { clearTreeCache } from '../src/workspace/tree.js';
 
 const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'demo.gif');
 const SIZE = { width: 1280, height: 720 };
@@ -27,7 +27,7 @@ const FPS = 10;
 
 // The demo directory -------------------------------------------------------
 
-const README = `# markdown-explorer
+const README = `# reviewdesk
 
 Browse the markdown under any directory: tree on the left, rendered document
 in the middle, a live outline on the right.
@@ -71,7 +71,7 @@ editor uses.
 ## And more
 
 Live reload, dark mode, pinned tabs, drag-to-move, shareable URLs. One
-\`npx markdown-explorer\` and no configuration.
+\`npx reviewdesk\` and no configuration.
 `;
 
 const CAFE_NOTES = `# Café notes
@@ -87,12 +87,12 @@ Edit this file right in the browser.
 `;
 
 async function makeFixture() {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-demo-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-demo-'));
   const root = await resolveRoot(tmp);
   await fs.mkdir(path.join(root, 'docs'), { recursive: true });
   await fs.mkdir(path.join(root, 'notes'), { recursive: true });
   await fs.writeFile(path.join(root, 'README.md'), README);
-  await fs.writeFile(path.join(root, 'docs', 'guide.md'), '# Guide\n\n## Install\n\n```bash\nnpx markdown-explorer\n```\n');
+  await fs.writeFile(path.join(root, 'docs', 'guide.md'), '# Guide\n\n## Install\n\n```bash\nnpx reviewdesk\n```\n');
   await fs.writeFile(path.join(root, 'docs', 'api.md'), '# API\n\n## Endpoints\n\nGET /api/tree, GET /api/file.\n');
   await fs.writeFile(path.join(root, 'notes', 'café-notes.md'), CAFE_NOTES);
   clearTreeCache();
@@ -161,7 +161,7 @@ async function record(base, videoDir) {
   const page = await context.newPage();
 
   await page.goto(`${base}/?path=README.md`);
-  await page.getByRole('heading', { name: 'markdown-explorer' }).waitFor();
+  await page.getByRole('heading', { name: 'reviewdesk' }).waitFor();
   await page.locator('#doc pre.mermaid svg').waitFor({ state: 'visible', timeout: 20_000 });
   await page.mouse.move(640, 300);
   await pause(page, 1500);
@@ -247,7 +247,7 @@ async function findFfmpeg() {
  * gif. magick is the one tool this script expects on the machine.
  */
 async function toGif(ffmpeg, webm, gif) {
-  const frames = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-demo-frames-'));
+  const frames = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-demo-frames-'));
   try {
     execFileSync(ffmpeg, [
       '-y', '-i', webm,
@@ -273,7 +273,7 @@ async function toGif(ffmpeg, webm, gif) {
 const root = await makeFixture();
 const server = createApp({ root });
 const address = await listen(server, { port: 0, host: '127.0.0.1' });
-const videoDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-demo-video-'));
+const videoDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-demo-video-'));
 
 try {
   const webm = await record(`http://127.0.0.1:${address.port}`, videoDir);

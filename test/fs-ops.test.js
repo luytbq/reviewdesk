@@ -5,9 +5,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { resolveRoot } from '../src/paths.js';
-import { createApp, listen } from '../src/server.js';
-import { clearTreeCache } from '../src/tree.js';
+import { resolveRoot } from '../src/workspace/paths.js';
+import { createApp, listen } from '../src/server/server.js';
+import { clearTreeCache } from '../src/workspace/tree.js';
 
 /**
  * Same rule as write.test.js: fetch() drops Origin silently, so a CSRF check
@@ -44,7 +44,7 @@ const rawPost = (port, reqPath, opts) => rawReq('POST', port, reqPath, opts);
 const rawDelete = (port, reqPath, opts) => rawReq('DELETE', port, reqPath, opts);
 
 async function fixture() {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-fsops-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-fsops-'));
   const root = await resolveRoot(tmp);
   await fs.mkdir(path.join(root, 'docs'), { recursive: true });
   await fs.writeFile(path.join(root, 'README.md'), '# Hello\n');

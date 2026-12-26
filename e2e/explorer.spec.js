@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { clearTreeCache } from '../src/tree.js';
+import { clearTreeCache } from '../src/workspace/tree.js';
 import { launch, files, docsDetails, docsSummary, paneWidth } from './helpers.js';
 
 let root;
@@ -290,7 +290,7 @@ test('explorer footer shows the package version and folds away with the pane', a
   const { version } = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
   await page.goto(base);
   const footer = page.locator('#app-version');
-  await expect(footer).toHaveText(`markdown-explorer v${version}`);
+  await expect(footer).toHaveText(`reviewdesk v${version}`);
 
   await page.click('#toggle-left');
   await expect(footer).toBeHidden();
@@ -306,7 +306,7 @@ test('explorer footer names a newer version when the server knows of one', async
   await page.goto(base);
   const footer = page.locator('#app-version');
   await expect(footer.locator('.update')).toHaveText(' · v99.0.0 available');
-  await expect(footer).toHaveAttribute('title', 'Update with: npm i -g markdown-explorer');
+  await expect(footer).toHaveAttribute('title', 'Update with: npm i -g reviewdesk');
 });
 
 /**

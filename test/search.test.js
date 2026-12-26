@@ -4,12 +4,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { searchContents, fold } from '../src/search.js';
-import { clearTreeCache } from '../src/tree.js';
-import { resolveRoot } from '../src/paths.js';
+import { searchContents, fold } from '../src/workspace/search.js';
+import { clearTreeCache } from '../src/workspace/tree.js';
+import { resolveRoot } from '../src/workspace/paths.js';
 
 async function fixture(files) {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-search-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-search-'));
   for (const [rel, body] of Object.entries(files)) {
     const abs = path.join(tmp, rel);
     await fs.mkdir(path.dirname(abs), { recursive: true });

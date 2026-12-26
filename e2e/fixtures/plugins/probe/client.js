@@ -24,10 +24,10 @@ export async function activate(ctx) {
         probe.resolved.push(view.id);
         view.root.adoptedStyleSheets = [ctx.theme.baseSheet];
         const input = document.createElement('input');
-        input.className = 'mdv-input';
+        input.className = 'rd-input';
         input.id = 'probe-input';
         const bump = document.createElement('button');
-        bump.className = 'mdv-button';
+        bump.className = 'rd-button';
         bump.textContent = 'Bump';
         bump.addEventListener('click', () => ctx.server.call('bump'));
         const state = document.createElement('span');

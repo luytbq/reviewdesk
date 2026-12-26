@@ -3,10 +3,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { resolveRoot } from '../src/paths.js';
-import { APP_VERSION, createApp, listen, normalizePrefix } from '../src/server.js';
-import { loadPlugins } from '../src/plugins.js';
-import { clearTreeCache } from '../src/tree.js';
+import { resolveRoot } from '../src/workspace/paths.js';
+import { APP_VERSION, createApp, listen, normalizePrefix } from '../src/server/server.js';
+import { loadPlugins } from '../src/plugins/loader.js';
+import { clearTreeCache } from '../src/workspace/tree.js';
 
 // The shared fixture ---------------------------------------------------------
 
@@ -95,7 +95,7 @@ export const HELLO_PLUGIN = path.join(path.dirname(new URL(import.meta.url).path
  * spec before.
  */
 export async function launch({ readOnly = false, prefix = '', password = null, title = null, onShutdown = null, serveAll = false, plugins = [], notify = () => {} } = {}) {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-e2e-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-e2e-'));
   const root = await resolveRoot(tmp);
 
   await fs.mkdir(path.join(root, 'docs', 'deep'), { recursive: true });
@@ -116,10 +116,10 @@ export async function launch({ readOnly = false, prefix = '', password = null, t
   const pluginDirs = [];
   const options = {};
   for (const { dir, options: opts } of plugins) {
-    const copy = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-plugin-'));
+    const copy = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-plugin-'));
     await fs.cp(dir, copy, { recursive: true });
     pluginDirs.push(copy);
-    const name = JSON.parse(await fs.readFile(path.join(copy, 'mdv-plugin.json'), 'utf8')).name;
+    const name = JSON.parse(await fs.readFile(path.join(copy, 'reviewdesk-plugin.json'), 'utf8')).name;
     if (opts) options[name] = opts;
   }
   const pluginHost = plugins.length

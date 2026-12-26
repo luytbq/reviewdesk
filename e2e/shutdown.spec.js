@@ -17,7 +17,7 @@ test('stopping from the page asks first, and Cancel leaves the server alone', as
   await page.goto(`${base}/?path=docs%2Fguide.md`);
   await expect(page.locator('#doc h1')).toHaveText('Guide');
   await page.locator('#shutdown').click();
-  await expect(page.locator('#banner')).toContainText('Stop markdown-explorer?');
+  await expect(page.locator('#banner')).toContainText('Stop reviewdesk?');
   await page.locator('#banner button', { hasText: 'Cancel' }).click();
   await expect(page.locator('#banner')).toBeHidden();
   expect(stopped).toBe(0);
@@ -30,7 +30,7 @@ test('a tab that has navigated cannot close itself, so it says the server was st
 
   await page.locator('#shutdown').click();
   await page.locator('#banner button', { hasText: /^Stop$/ }).click();
-  await expect(page.locator('#offline-title')).toHaveText('markdown-explorer was stopped');
+  await expect(page.locator('#offline-title')).toHaveText('reviewdesk was stopped');
   expect(stopped).toBe(1);
 });
 

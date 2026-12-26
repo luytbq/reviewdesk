@@ -17,14 +17,14 @@ export async function activate(ctx) {
       resolve(view) {
         view.root.adoptedStyleSheets = [ctx.theme.baseSheet];
         const row = document.createElement('div');
-        row.className = 'mdv-row';
+        row.className = 'rd-row';
         const label = document.createElement('span');
         const button = document.createElement('button');
-        button.className = 'mdv-button mdv-button--primary';
+        button.className = 'rd-button rd-button--primary';
         button.textContent = 'Greet';
         button.addEventListener('click', () => ctx.commands.execute('hello.greet', 'page'));
         const input = document.createElement('input');
-        input.className = 'mdv-input';
+        input.className = 'rd-input';
         input.placeholder = 'type here';
         row.append(label, button, input);
         view.root.append(row);

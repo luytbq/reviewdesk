@@ -5,8 +5,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { resolveRoot } from '../src/paths.js';
-import { createApp, listen } from '../src/server.js';
+import { resolveRoot } from '../src/workspace/paths.js';
+import { createApp, listen } from '../src/server/server.js';
 
 /** fetch() drops Origin silently, so the lock is only exercised through http.request. */
 function post(port, { headers = {}, body = '{}' } = {}) {
@@ -35,7 +35,7 @@ function post(port, { headers = {}, body = '{}' } = {}) {
 }
 
 async function start(t, opts) {
-  const root = await resolveRoot(await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-shutdown-')));
+  const root = await resolveRoot(await fs.mkdtemp(path.join(os.tmpdir(), 'rd-shutdown-')));
   const calls = [];
   const server = createApp({ root, onShutdown: () => calls.push('stop'), ...opts });
   const { port } = await listen(server, { port: 0, host: '127.0.0.1' });

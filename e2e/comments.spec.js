@@ -32,7 +32,7 @@ ${FILLER}
 const FIRST = 'First paragraph with a weak claim in it.';
 
 const composer = (page) => page.locator('body > #composer');
-const cards = (page) => page.locator('#doc .mdx-comment');
+const cards = (page) => page.locator('#doc .rd-comment');
 const onDisk = () => fs.readFile(path.join(root, 'review.md'), 'utf8');
 
 async function open(page, at = base) {
@@ -86,7 +86,7 @@ test('a comment on a selection is written under its block, shown, and marked', a
   );
   await expect(cards(page)).toHaveCount(1); // the one in the code block is an example, not a comment
   await expect(cards(page)).toHaveText('cite a source\nor cut it'); // the remark alone, the passage is marked above it
-  expect(await page.evaluate(() => [...CSS.highlights.get('mdx-comment')].map(String))).toEqual(['weak claim']);
+  expect(await page.evaluate(() => [...CSS.highlights.get('rd-comment')].map(String))).toEqual(['weak claim']);
 });
 
 test('a word repeated in its table is quoted with enough around it to find the one selected', async ({ page }) => {
@@ -104,7 +104,7 @@ test('a word repeated in its table is quoted with enough around it to find the o
   await expect(cards(page)).toHaveCount(1);
 
   expect(await onDisk()).toContain('<!-- [markdown-explorer-comment] on "by CAS": spell it out -->');
-  expect(await page.evaluate(() => [...CSS.highlights.get('mdx-comment')].map(String))).toEqual(['by CAS']);
+  expect(await page.evaluate(() => [...CSS.highlights.get('rd-comment')].map(String))).toEqual(['by CAS']);
 });
 
 test('a triple click comments on its own paragraph, not the next', async ({ page }) => {
@@ -164,7 +164,7 @@ test('a comment can be edited and deleted', async ({ page }) => {
   // The marked passage answers for its card.
   await page.evaluate(() => getSelection().removeAllRanges());
   const passage = await page.evaluate(() => {
-    const r = [...CSS.highlights.get('mdx-comment')][0].getClientRects()[0];
+    const r = [...CSS.highlights.get('rd-comment')][0].getClientRects()[0];
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
   });
   await page.mouse.click(passage.x, passage.y, { button: 'right' });

@@ -5,11 +5,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { resolveRoot } from '../src/paths.js';
-import { createApp, listen } from '../src/server.js';
-import { clearTreeCache } from '../src/tree.js';
+import { resolveRoot } from '../src/workspace/paths.js';
+import { createApp, listen } from '../src/server/server.js';
+import { clearTreeCache } from '../src/workspace/tree.js';
 
-const PUBLIC = new URL('../public/', import.meta.url);
+const PUBLIC = new URL('../web/', import.meta.url);
 
 async function inlineScriptHashes(file) {
   const html = await fs.readFile(new URL(file, PUBLIC), 'utf8');
@@ -19,7 +19,7 @@ async function inlineScriptHashes(file) {
 }
 
 async function start(opts = {}) {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-headers-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-headers-'));
   const root = await resolveRoot(tmp);
   await fs.writeFile(path.join(root, 'README.md'), '# Hello\n');
   await fs.writeFile(path.join(root, 'pic.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>');

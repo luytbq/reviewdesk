@@ -1,6 +1,6 @@
 {
   "memoryFiles": [
-    "CLAUDE.md"
+    ".claude/CLAUDE.md"
   ],
   "budgetTokens": 5000,
   "skillsDir": ".claude/skills",

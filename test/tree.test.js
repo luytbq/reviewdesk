@@ -4,11 +4,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { buildTree, getTree, clearTreeCache } from '../src/tree.js';
-import { resolveRoot } from '../src/paths.js';
+import { buildTree, getTree, clearTreeCache } from '../src/workspace/tree.js';
+import { resolveRoot } from '../src/workspace/paths.js';
 
 async function fixture(files) {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-tree-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-tree-'));
   for (const [rel, body] of Object.entries(files)) {
     const abs = path.join(tmp, rel);
     await fs.mkdir(path.dirname(abs), { recursive: true });
@@ -99,7 +99,7 @@ test('a symlink cycle does not hang the walk', async (t) => {
 
 test('a symlink escaping root is skipped', async (t) => {
   const root = await fixture({ 'a.md': '# a' });
-  const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-out-'));
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-out-'));
   await fs.mkdir(path.join(outside, 'secret'));
   await fs.writeFile(path.join(outside, 'secret', 'leak.md'), '# leak');
   t.after(async () => {
@@ -163,7 +163,7 @@ test('the etag is stable for an unchanged tree and moves when it changes', async
 const COMMENT = '<!-- [markdown-explorer-comment] on "x": tighten this -->';
 
 test('countComments counts comment lines and skips examples inside a fence', async () => {
-  const { countComments } = await import('../src/tree.js');
+  const { countComments } = await import('../src/workspace/tree.js');
   const text = [
     '# Doc',
     '',

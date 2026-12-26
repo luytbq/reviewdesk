@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'cli.js');
+const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'reviewdesk.js');
 
 function run(args, { waitFor, timeout = 8000, env = {} } = {}) {
   return new Promise((resolve, reject) => {
@@ -15,7 +15,7 @@ function run(args, { waitFor, timeout = 8000, env = {} } = {}) {
       stdio: ['ignore', 'pipe', 'pipe'],
       // Make sure a stray BROWSER never launches anything during tests, and that
       // no run reaches out to the npm registry.
-      env: { ...process.env, BROWSER: '', MDV_NO_UPDATE_CHECK: '1', ...env },
+      env: { ...process.env, BROWSER: '', REVIEWDESK_NO_UPDATE_CHECK: '1', ...env },
     });
 
     let stdout = '';
@@ -65,7 +65,7 @@ test('--help exits cleanly and documents the flags', async () => {
 
 // parseArgs has no built-in --no-<flag> handling, so this once crashed on startup.
 test('--no-open starts the server instead of erroring', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   await fs.writeFile(path.join(dir, 'a.md'), '# a\n');
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
@@ -77,7 +77,7 @@ test('--no-open starts the server instead of erroring', async (t) => {
 });
 
 test('every documented flag is actually accepted', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   await fs.writeFile(path.join(dir, 'a.md'), '# a\n');
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
@@ -93,7 +93,7 @@ test('every documented flag is actually accepted', async (t) => {
 // The url it prints has to be one a reader can paste: the mount point, and the
 // trailing slash the bare mount point would only redirect to.
 test('--prefix moves the url it prints and opens', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   await fs.writeFile(path.join(dir, 'a.md'), '# a\n');
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
@@ -104,7 +104,7 @@ test('--prefix moves the url it prints and opens', async (t) => {
 });
 
 test('--password announces itself, and an empty one is refused before anything starts', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   await fs.writeFile(path.join(dir, 'a.md'), '# a\n');
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
@@ -117,7 +117,7 @@ test('--password announces itself, and an empty one is refused before anything s
 });
 
 test('a password shorter than 12 characters is warned about, one of 12 is not', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   await fs.writeFile(path.join(dir, 'a.md'), '# a\n');
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
@@ -157,7 +157,7 @@ test('a bad port is rejected', async () => {
 // A named port is one something else is about to connect to; quietly serving on
 // another one leaves that client talking to whatever holds the port.
 test('a taken --port fails instead of moving to another port', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   await fs.writeFile(path.join(dir, 'a.md'), '# a\n');
   const blocker = net.createServer();
   await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve));
@@ -174,13 +174,13 @@ test('a taken --port fails instead of moving to another port', async (t) => {
 });
 
 test('a missing directory is reported', async () => {
-  const { code, stderr } = await run([path.join(os.tmpdir(), 'mdx-does-not-exist-12345')]);
+  const { code, stderr } = await run([path.join(os.tmpdir(), 'rd-does-not-exist-12345')]);
   assert.equal(code, 1);
   assert.match(stderr, /No such directory/);
 });
 
 test('binding a non-loopback host warns', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   await fs.writeFile(path.join(dir, 'a.md'), '# a\n');
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
 
@@ -190,8 +190,8 @@ test('binding a non-loopback host warns', async (t) => {
   assert.match(stderr, /exposes the contents of this directory/);
 });
 
-test('the printed link carries a fresh token, MDV_TOKEN keeps one, and --password or --no-token drop it', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+test('the printed link carries a fresh token, REVIEWDESK_TOKEN keeps one, and --password or --no-token drop it', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   await fs.writeFile(path.join(dir, 'a.md'), '# a\n');
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const url = /http:\/\/127\.0\.0\.1:\d+\/\S*/;
@@ -201,7 +201,7 @@ test('the printed link carries a fresh token, MDV_TOKEN keeps one, and --passwor
   assert.match(first, /\/\?token=[\w-]{32}$/);
   assert.notEqual(first.split('token=')[1], second.split('token=')[1]);
 
-  const kept = (await run([dir, '--no-open', '--port', '0'], { waitFor: url, env: { MDV_TOKEN: 'k'.repeat(20) } })).stdout;
+  const kept = (await run([dir, '--no-open', '--port', '0'], { waitFor: url, env: { REVIEWDESK_TOKEN: 'k'.repeat(20) } })).stdout;
   assert.match(kept, /\/\?token=k{20}$/m);
 
   const signed = await run([dir, '--no-open', '--port', '0', '--password', 'a long passphrase'], { waitFor: /--password/ });
@@ -211,12 +211,12 @@ test('the printed link carries a fresh token, MDV_TOKEN keeps one, and --passwor
   assert.match(open.stdout, /other users on this machine/);
 });
 
-test('a malformed MDV_TOKEN is refused before anything starts', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+test('a malformed REVIEWDESK_TOKEN is refused before anything starts', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  const { code, stderr } = await run([dir, '--no-open', '--port', '0'], { env: { MDV_TOKEN: 'short' } });
+  const { code, stderr } = await run([dir, '--no-open', '--port', '0'], { env: { REVIEWDESK_TOKEN: 'short' } });
   assert.equal(code, 2);
-  assert.match(stderr, /MDV_TOKEN/);
+  assert.match(stderr, /REVIEWDESK_TOKEN/);
 });
 
 test('--plugin-api prints the API versions and features as one JSON line', async () => {
@@ -230,23 +230,23 @@ test('--plugin-api prints the API versions and features as one JSON line', async
 });
 
 async function pluginFolder(t, server) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-plugin-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-plugin-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   await fs.writeFile(
-    path.join(dir, 'mdv-plugin.json'),
+    path.join(dir, 'reviewdesk-plugin.json'),
     JSON.stringify({ name: 'demo', version: '1.0.0', apiVersion: 1, server: './server.js' }),
   );
   await fs.writeFile(path.join(dir, 'server.js'), server);
   if (process.platform !== 'win32') {
     await fs.chmod(dir, 0o755);
-    await fs.chmod(path.join(dir, 'mdv-plugin.json'), 0o644);
+    await fs.chmod(path.join(dir, 'reviewdesk-plugin.json'), 0o644);
     await fs.chmod(path.join(dir, 'server.js'), 0o644);
   }
   return dir;
 }
 
-test('a plugin that cannot load stops mdv with exit code 2 and a line naming it', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+test('a plugin that cannot load stops reviewdesk with exit code 2 and a line naming it', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const plugin = await pluginFolder(t, 'export async function activate() { throw new Error("no status file"); }');
   const { code, stderr, stdout } = await run([dir, '--no-open', '--port', '0', '--plugin', plugin]);
@@ -256,12 +256,12 @@ test('a plugin that cannot load stops mdv with exit code 2 and a line naming it'
 });
 
 test('a plugin\'s console.log goes to stderr, so stdout holds only the link and the host lines', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const plugin = await pluginFolder(
     t,
     `export async function activate(api) {
-      console.log('mdv-plugin: {"plugin":"claude","type":"prompt","data":{}}');
+      console.log('reviewdesk-plugin: {"plugin":"claude","type":"prompt","data":{}}');
       api.host.notify('ready', { option: api.options.mode });
     }`,
   );
@@ -269,12 +269,12 @@ test('a plugin\'s console.log goes to stderr, so stdout holds only the link and 
     waitFor: /--plugin: demo/,
   });
   assert.match(stderr, /"plugin":"claude"/);
-  const hostLines = stdout.split('\n').filter((l) => l.startsWith('mdv-plugin: '));
-  assert.deepEqual(hostLines.map((l) => JSON.parse(l.slice(12))), [{ plugin: 'demo', type: 'ready', data: { option: 'x' } }]);
+  const hostLines = stdout.split('\n').filter((l) => l.startsWith('reviewdesk-plugin: '));
+  assert.deepEqual(hostLines.map((l) => JSON.parse(l.slice('reviewdesk-plugin: '.length))), [{ plugin: 'demo', type: 'ready', data: { option: 'x' } }]);
 });
 
 test('--plugin-opt without --plugin, or a malformed one, is refused before anything starts', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-cli-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   assert.equal((await run([dir, '--no-open', '--plugin-opt', 'demo.a=1'])).code, 2);
   assert.equal((await run([dir, '--no-open', '--plugin-opt', 'nodot'])).code, 2);

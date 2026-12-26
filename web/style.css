@@ -1,0 +1,1877 @@
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-pane: #f7f8fa;
+  --bg-code: #f4f5f7;
+  --fg: #1f2328;
+  --fg-muted: #62696f;
+  --border: #e2e5e9;
+  --accent: #0969da;
+  --accent-bg: #ddf0ff;
+  --hover: #eceff2;
+  --comment: #bf8700;
+  --comment-mark: #fff1b8;
+
+  --hl-comment: #6a737d;
+  --hl-keyword: #a626a4;
+  --hl-string: #1a7f37;
+  --hl-number: #b65611;
+  --hl-title: #0550ae;
+  --hl-type: #036a70;
+  --hl-meta: #6a737d;
+  --hl-deleted: #82071e;
+  --hl-deleted-bg: #ffebe9;
+  --hl-added: #116329;
+  --hl-added-bg: #dafbe1;
+}
+
+/* One dark palette, reachable two ways: the OS preference, and the toggle. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #0f1115;
+    --bg-pane: #14171d;
+    --bg-code: #171a21;
+    --fg: #e6e8eb;
+    --fg-muted: #8b949e;
+    --border: #262b33;
+    --accent: #58a6ff;
+    --accent-bg: #16283d;
+    --hover: #1c2029;
+    --comment: #d29922;
+    --comment-mark: #4a3a10;
+
+    --hl-comment: #7d8590;
+    --hl-keyword: #d2a8ff;
+    --hl-string: #7ee787;
+    --hl-number: #ffa657;
+    --hl-title: #79c0ff;
+    --hl-type: #56d4dd;
+    --hl-meta: #7d8590;
+    --hl-deleted: #ffdcd7;
+    --hl-deleted-bg: #4d1015;
+    --hl-added: #aff5b4;
+    --hl-added-bg: #0f2f17;
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0f1115;
+  --bg-pane: #14171d;
+  --bg-code: #171a21;
+  --fg: #e6e8eb;
+  --fg-muted: #8b949e;
+  --border: #262b33;
+  --accent: #58a6ff;
+  --accent-bg: #16283d;
+  --hover: #1c2029;
+  --comment: #d29922;
+  --comment-mark: #4a3a10;
+
+  --hl-comment: #7d8590;
+  --hl-keyword: #d2a8ff;
+  --hl-string: #7ee787;
+  --hl-number: #ffa657;
+  --hl-title: #79c0ff;
+  --hl-type: #56d4dd;
+  --hl-meta: #7d8590;
+  --hl-deleted: #ffdcd7;
+  --hl-deleted-bg: #4d1015;
+  --hl-added: #aff5b4;
+  --hl-added-bg: #0f2f17;
+}
+
+/* The tokens plugins may rely on: named, stable, and following the theme. The
+   variables above are reviewdesk's own and may change in any release. */
+:root {
+  --rd-bg: var(--bg);
+  --rd-bg-pane: var(--bg-pane);
+  --rd-bg-code: var(--bg-code);
+  --rd-fg: var(--fg);
+  --rd-fg-muted: var(--fg-muted);
+  --rd-border: var(--border);
+  --rd-hover: var(--hover);
+  --rd-accent: var(--accent);
+  --rd-accent-bg: var(--accent-bg);
+  --rd-ok: #1a7f37;
+  --rd-attention: #bf8700;
+  --rd-critical: #cf222e;
+  --rd-font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+  --rd-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  --rd-radius: 6px;
+  --rd-space-1: 4px;
+  --rd-space-2: 8px;
+  --rd-space-3: 12px;
+  --rd-space-4: 16px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --rd-ok: #3fb950;
+    --rd-attention: #d29922;
+    --rd-critical: #f85149;
+  }
+}
+
+:root[data-theme='dark'] {
+  --rd-ok: #3fb950;
+  --rd-attention: #d29922;
+  --rd-critical: #f85149;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+/* iOS Safari inflates text in landscape unless told the layout already handles
+   the width, which it does: the viewport meta is set and every column is fluid. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
+}
+
+#app {
+  --rail: 34px;
+  --pane-left: 260px;
+  --pane-right: 240px;
+
+  display: grid;
+  grid-template-columns: var(--pane-left) minmax(0, 1fr) var(--pane-right);
+  height: 100dvh;
+  transition: grid-template-columns 0.15s ease;
+}
+
+:root[data-left='closed'] #app {
+  --pane-left: var(--rail);
+}
+
+:root[data-right='closed'] #app {
+  --pane-right: var(--rail);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #app {
+    transition: none;
+  }
+}
+
+#explorer,
+#outline {
+  background: var(--bg-pane);
+}
+
+/*
+ * The explorer is a column, not a scroller: the header and the filter box hold
+ * still and only the tree under them scrolls. A filter box that scrolled out of
+ * sight along with the tree it filters would be a strange thing to build.
+ */
+#explorer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+}
+
+#outline {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-left: 1px solid var(--border);
+}
+
+/* The middle column: a bar, then whichever of the two panes is showing. */
+#main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+#content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: auto;
+}
+
+#content[hidden],
+#editor[hidden],
+#banner[hidden],
+#dirty[hidden],
+#save[hidden] {
+  display: none;
+}
+
+/* Pinned tabs -------------------------------------------------------------- */
+
+#tabbar {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  overflow-x: auto; /* many pins scroll sideways; the bar never grows taller */
+  background: var(--bg-pane);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+#tabbar[hidden] {
+  display: none;
+}
+
+.tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-right: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+
+.tab.active {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.tab:not(.active):hover {
+  background: var(--hover);
+}
+
+.tab-link {
+  padding: 6px 4px 6px 10px;
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+.tab-close {
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  font: inherit;
+  padding: 2px 8px 2px 4px;
+  border-radius: 4px;
+}
+
+.tab-close:hover {
+  color: var(--fg);
+}
+
+/* Mode bar --------------------------------------------------------------- */
+
+#modebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+/* flex: 1 so the path, not the gap, is what gives way when the bar runs out of
+   room; overflow: hidden is also what lets a flex item shrink below its text. */
+#doc-path {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+/* Shown only at the widths where the pane it opens has become a drawer. */
+.drawer-trigger {
+  display: none;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 6px 9px;
+}
+
+.mode-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+#save-status {
+  color: var(--hl-added);
+}
+
+#dirty {
+  color: var(--accent);
+  font-size: 10px;
+}
+
+.modes {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.modes button {
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  font: inherit;
+  padding: 4px 12px;
+}
+
+.modes button:hover:not([aria-pressed='true']) {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.modes button[aria-pressed='true'] {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.modes button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+#save {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+  padding: 4px 12px;
+}
+
+#save:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+#save:disabled {
+  cursor: default;
+  color: var(--fg-muted);
+  opacity: 0.5;
+}
+
+/* Banner ----------------------------------------------------------------- */
+
+#banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--accent-bg);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+#banner p {
+  margin: 0;
+  flex: 1;
+}
+
+#banner button {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+
+#banner button:hover {
+  background: var(--hover);
+}
+
+/* Editor ----------------------------------------------------------------- */
+
+/*
+ * Raw text, deliberately: comments, frontmatter and all. Padding matches
+ * .markdown-body so the words do not jump sideways when the mode changes, and so
+ * the bottom does too: the view can scroll its last lines up to the top, and an
+ * editor that could not would open short of the line the reader was on.
+ */
+#editor {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 40px 32px max(60vh, calc(var(--rd-dock-h, 0px) + 32px));
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 13.5px;
+  line-height: 1.7;
+  tab-size: 2;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pane-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-pane);
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.pane-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pane-head button {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 4px 7px;
+}
+
+.pane-head button:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+/* Drawers ---------------------------------------------------------------- */
+
+#toggle-left::before {
+  content: '«';
+}
+#toggle-right::before {
+  content: '»';
+}
+
+/*
+ * A closed pane keeps a rail rather than disappearing, so the way back is always
+ * on screen. The header stacks so the theme toggle survives a closed explorer.
+ *
+ * All of it is a column-layout idea. Below the widths at the bottom of this file
+ * the pane is an overlay drawer instead, which is either open or off-canvas and
+ * never a rail, and every rule here would corrupt it: a reader whose desktop
+ * session left data-left='closed' in mdx:panes would open the drawer on a phone
+ * and find it empty. Stating that once, as a min-width, beats restating each of
+ * these values a second time in the drawer block. The two numbers below are the
+ * drawer breakpoints plus one, and have to be changed with them.
+ */
+@media (min-width: 761px) {
+  :root[data-left='closed'] #toggle-left::before {
+    content: '»';
+  }
+
+  :root[data-left='closed'] #explorer .pane-title,
+  :root[data-left='closed'] #search-row,
+  :root[data-left='closed'] #tree,
+  :root[data-left='closed'] #app-version {
+    display: none;
+  }
+
+  :root[data-left='closed'] #explorer .pane-head {
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 3px;
+  }
+
+  :root[data-left='closed'] .pane-actions {
+    flex-direction: column-reverse;
+  }
+}
+
+@media (min-width: 1101px) {
+  :root[data-right='closed'] #toggle-right::before {
+    content: '«';
+  }
+
+  :root[data-right='closed'] #outline .pane-title,
+  :root[data-right='closed'] #toc,
+  :root[data-right='closed'] #outline > #comment-list {
+    display: none;
+  }
+
+  :root[data-right='closed'] #outline .pane-head {
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 3px;
+  }
+}
+
+/* Explorer ------------------------------------------------------------- */
+
+#search-row {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+#search-modes {
+  align-self: stretch;
+  font-size: 12px;
+}
+
+#search-modes button {
+  flex: 1;
+  padding: 3px 0;
+}
+
+#search {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+
+#search::placeholder {
+  color: var(--fg-muted);
+}
+
+#search:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+#tree {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 0 24px;
+  font-size: 13.5px;
+}
+
+#app-version {
+  flex: none;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#app-version .update {
+  color: var(--accent);
+}
+
+#app-version:empty {
+  display: none;
+}
+
+#tree mark {
+  background: none;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+#tree a.file.active mark {
+  color: inherit;
+}
+
+/*
+ * Each row carries its depth in --depth and draws one guide per ancestor, a
+ * vertical line through the centre of that ancestor's disclosure triangle. The
+ * step is wider than the 1em gutter so a child is clearly right of its parent's
+ * triangle, and the guides are what tell an expanded directory's children apart
+ * from the sibling directory that follows them; indentation alone read as
+ * nesting between two siblings.
+ *
+ * The guides are a background-image, so hover and active rows must set
+ * background-color, never the background shorthand, or the guides vanish on
+ * exactly the row the reader is looking at.
+ */
+#tree {
+  --indent: 16px;
+}
+
+#tree details > summary,
+#tree a.file,
+#tree .tree-input-row {
+  padding-left: calc(8px + var(--depth, 0) * var(--indent));
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0 calc(var(--indent) - 1px),
+    var(--border) calc(var(--indent) - 1px) var(--indent)
+  );
+  background-size: calc(var(--depth, 0) * var(--indent)) 100%;
+  background-repeat: no-repeat;
+}
+
+#tree details > summary {
+  cursor: pointer;
+  padding-block: 4px;
+  padding-right: 10px;
+  color: var(--fg-muted);
+  font-weight: 500;
+  list-style: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#tree summary::-webkit-details-marker {
+  display: none;
+}
+
+#tree summary::before {
+  content: '▸';
+  display: inline-block;
+  width: 1em;
+  margin-right: 2px;
+  transition: transform 0.12s ease;
+}
+
+/*
+ * Files reserve the same gutter the disclosure triangle occupies, empty. Without
+ * it a directory's own label sits 16px right of a file at the same depth, which
+ * puts every child file to the left of its parent directory and reads as though
+ * the nesting ran the other way.
+ */
+#tree a.file::before {
+  content: '';
+  display: inline-block;
+  width: 1em;
+  margin-right: 2px;
+}
+
+#tree details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+#tree summary:hover {
+  background-color: var(--hover);
+  color: var(--fg);
+}
+
+#tree a.file {
+  display: block;
+  padding-block: 4px;
+  padding-right: 10px;
+  color: var(--fg);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#tree a.file:hover {
+  background-color: var(--hover);
+}
+
+#tree a.file.active {
+  background-color: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/*
+ * A file that holds review comments carries a small amber dot at the end of its
+ * row, the colour its cards use in the document. Under the pointer the dot gives
+ * way to the count. The count is always the pseudo-element's text, transparent at
+ * rest, so the swap is two transitions and no layout change. A closed directory
+ * with such a file somewhere under it shows a hollow ring instead: something is
+ * inside, open to see what.
+ */
+#tree a.file[data-comments],
+#tree details > summary.has-comments {
+  position: relative;
+  padding-right: 28px;
+}
+
+#tree a.file[data-comments]::after {
+  content: attr(data-comments);
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  translate: 0 -50%;
+  min-width: 14px;
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  color: transparent;
+  background: radial-gradient(
+      circle,
+      color-mix(in srgb, var(--comment) 75%, transparent) 0 2.5px,
+      transparent 3px
+    )
+    center / 100% 100% no-repeat;
+  transition:
+    color 0.15s ease,
+    background-size 0.15s ease;
+}
+
+#tree a.file[data-comments]:hover::after {
+  color: var(--comment);
+  background-size: 0 0;
+}
+
+#tree details:not([open]) > summary.has-comments::after {
+  content: '';
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  translate: 0 -50%;
+  width: 4px;
+  height: 4px;
+  border: 1px solid var(--comment);
+  border-radius: 50%;
+  opacity: 0.6;
+}
+
+/*
+ * Where a dragged file will land: a directory's summary while it hovers, or the
+ * whole tree when the target is the root. A ring rather than a fill, so the row's
+ * own hover/active colours still read underneath it.
+ */
+#tree .drop-target {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
+#tree.drop-target {
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+}
+
+.pane-empty {
+  padding: 16px 12px;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+
+/* Content search results ------------------------------------------------- */
+
+#tree a.search-file {
+  display: block;
+  padding: 8px 10px 2px;
+  color: var(--fg-muted);
+  text-decoration: none;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#tree a.search-file:hover {
+  color: var(--fg);
+}
+
+#tree a.search-line {
+  display: flex;
+  gap: 8px;
+  padding: 2px 10px 2px 16px;
+  color: var(--fg);
+  text-decoration: none;
+  font-size: 12.5px;
+}
+
+#tree a.search-line:hover {
+  background: var(--hover);
+}
+
+.search-lineno {
+  flex: none;
+  min-width: 2.5ch;
+  text-align: right;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.search-linetext {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.search-note {
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+/* New file and rename --------------------------------------------------- */
+
+/* Scoped body > because a heading "ctx menu" slugifies to this very id. */
+body > #ctx-menu {
+  position: fixed;
+  z-index: 10;
+  min-width: 140px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+}
+
+body > #ctx-menu button {
+  display: block;
+  width: 100%;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+body > #ctx-menu button:hover,
+body > #ctx-menu button:focus-visible {
+  background: var(--hover);
+}
+
+.tree-input-row {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-right: 10px;
+}
+
+.tree-input {
+  /* The same empty gutter a file row reserves, so the name being typed sits
+     exactly where it will land once it is a row. */
+  margin-left: calc(1em + 2px);
+  width: calc(100% - 1em - 2px);
+  padding: 2px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+
+.tree-input-error {
+  margin: 2px 0 0 calc(1em + 2px);
+  color: var(--hl-deleted);
+  font-size: 12px;
+  white-space: normal;
+}
+
+/* Outline -------------------------------------------------------------- */
+
+#toc[hidden],
+#outline > #comment-list[hidden] {
+  display: none;
+}
+
+.pane-head .pane-tabs {
+  display: flex;
+  gap: 12px;
+}
+
+.pane-head .pane-tabs button {
+  padding: 2px 0;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+
+.pane-head .pane-tabs button[aria-pressed='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Scoped, because "# Comment list" is a heading with this very id. */
+#outline > #comment-list {
+  padding: 6px 0 24px;
+  font-size: 13px;
+}
+
+#outline > #comment-list button {
+  display: block;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+#outline > #comment-list button:hover {
+  background: var(--hover);
+}
+
+#outline > #comment-list button > span {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+#toc {
+  padding: 6px 0 24px;
+  font-size: 13px;
+}
+
+#toc a {
+  display: block;
+  padding: 3px 10px;
+  color: var(--fg-muted);
+  text-decoration: none;
+  border-left: 2px solid transparent;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#toc a:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+
+#toc a.active {
+  color: var(--accent);
+  border-left-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+/* Document ------------------------------------------------------------- */
+
+/* A document's own html can still set style= on its elements. Paint
+   containment makes the document the box a position: fixed element inside it
+   is placed against and clipped to, so nothing it draws can sit over reviewdesk's
+   buttons and take a click meant for something else. */
+#doc {
+  contain: paint;
+}
+
+.markdown-body {
+  padding: 40px 32px max(60vh, calc(var(--rd-dock-h, 0px) + 32px));
+  /* A bare url is one unbreakable word, and on a phone one of those is wider than
+     the column. Without this it pushes the whole page sideways. */
+  overflow-wrap: break-word;
+}
+
+.markdown-body > *:first-child {
+  margin-top: 0;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 {
+  margin: 1.8em 0 0.6em;
+  line-height: 1.3;
+  font-weight: 600;
+  /* So a clicked anchor does not land underneath the top edge of the pane. */
+  scroll-margin-top: 16px;
+}
+
+.markdown-body h1 {
+  font-size: 1.9em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+}
+
+.markdown-body h2 {
+  font-size: 1.45em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--border);
+}
+
+.markdown-body h3 {
+  font-size: 1.2em;
+}
+
+.markdown-body p,
+.markdown-body ul,
+.markdown-body ol,
+.markdown-body blockquote {
+  margin: 0 0 1em;
+}
+
+.markdown-body a {
+  color: var(--accent);
+}
+
+.markdown-body img {
+  max-width: 100%;
+  cursor: zoom-in;
+}
+
+.markdown-body a img {
+  cursor: inherit; /* a linked image belongs to its link, not the lightbox */
+}
+
+.markdown-body pre.mermaid[data-processed] {
+  cursor: zoom-in;
+}
+
+.markdown-body blockquote {
+  padding: 0 1em;
+  border-left: 3px solid var(--border);
+  color: var(--fg-muted);
+}
+
+.markdown-body hr {
+  height: 1px;
+  border: 0;
+  background: var(--border);
+  margin: 2em 0;
+}
+
+.markdown-body table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 0 0 1em;
+}
+
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid var(--border);
+  padding: 6px 12px;
+}
+
+.markdown-body th {
+  background: var(--bg-pane);
+}
+
+.markdown-body code {
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 0.88em;
+}
+
+.markdown-body :not(pre) > code {
+  background: var(--bg-code);
+  border-radius: 5px;
+  padding: 0.2em 0.4em;
+}
+
+.markdown-body pre {
+  background: var(--bg-code);
+  border-radius: 8px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  margin: 0 0 1em;
+}
+
+.markdown-body pre.mermaid {
+  background: transparent;
+  padding: 0;
+  text-align: center;
+}
+
+/* Copy buttons ----------------------------------------------------------- */
+
+/*
+ * The wrapper takes the margin the <pre> was carrying and the <pre> gives it up,
+ * so a decorated document is exactly the height an undecorated one was. The
+ * scrollspy and drawer fixtures are calibrated against that height.
+ */
+.code-block {
+  position: relative;
+  margin: 0 0 1em;
+}
+
+.code-block > pre {
+  margin: 0;
+}
+
+.code-block > .copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 9px;
+  background: var(--bg);
+  color: var(--fg-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.code-block:hover > .copy,
+.code-block > .copy:focus-visible {
+  opacity: 1;
+}
+
+.code-block > .copy:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.code-block > .copy.copied {
+  border-color: var(--hl-added);
+  color: var(--hl-added);
+}
+
+/* Nothing hovers on a touchscreen, so there the button is simply always there. */
+@media (hover: none) {
+  .code-block > .copy {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .code-block > .copy {
+    transition: none;
+  }
+}
+
+/* Review comments -------------------------------------------------------- */
+
+::highlight(rd-comment) {
+  background-color: var(--comment-mark);
+}
+
+.rd-comment {
+  margin: 0 0 1em;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--comment);
+  border-radius: 6px;
+  background: var(--bg-pane);
+  font-size: 13px;
+}
+
+body > #composer .composer-quote {
+  overflow: hidden;
+  margin: 0 0 4px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rd-comment-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Scoped body > for the same reason the ctx-menu is: "# Composer" is a heading. */
+body > #composer {
+  position: fixed;
+  z-index: 10;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+}
+
+body > #composer[hidden] {
+  display: none;
+}
+
+body > #composer {
+  width: min(380px, calc(100vw - 16px));
+  padding: 12px;
+  border-radius: 8px;
+}
+
+body > #composer textarea {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 14px;
+  resize: vertical;
+}
+
+body > #composer .composer-error {
+  margin: 6px 0 0;
+  color: var(--hl-deleted);
+  font-size: 12px;
+}
+
+body > #composer .composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+body > #composer .composer-actions button {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+
+body > #composer .composer-actions button:hover {
+  background: var(--hover);
+}
+
+/* Touch only: app.js never shows it for a mouse. */
+body > #comment-button {
+  position: fixed;
+  /* Above the plugin dock when there is one, never on top of its tabs. */
+  bottom: calc(20px + max(env(safe-area-inset-bottom), var(--rd-dock-h, 0px)));
+  left: 50%;
+  z-index: 10;
+  padding: 12px 22px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  color: var(--bg);
+  font: inherit;
+  font-weight: 600;
+  transform: translateX(-50%);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body > #comment-button[hidden] {
+  display: none;
+}
+
+/* iOS zooms the page into any field smaller than 16px. */
+@media (hover: none) {
+  body > #composer textarea {
+    font-size: 16px;
+  }
+
+  body > #composer .composer-actions button,
+  body > #ctx-menu button {
+    padding: 10px 16px;
+    font-size: 15px;
+  }
+}
+
+/* highlight.js tokens, painted from the palette above ------------------- */
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--hl-comment);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-doctag,
+.hljs-formula {
+  color: var(--hl-keyword);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-attribute,
+.hljs-meta .hljs-string {
+  color: var(--hl-string);
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-selector-attr,
+.hljs-selector-pseudo,
+.hljs-link {
+  color: var(--hl-number);
+}
+.hljs-title,
+.hljs-section,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class,
+.hljs-title.function_ {
+  color: var(--hl-title);
+}
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-built_in,
+.hljs-params,
+.hljs-attr,
+.hljs-property {
+  color: var(--hl-type);
+}
+.hljs-meta,
+.hljs-comment.hljs-doctag {
+  color: var(--hl-meta);
+}
+.hljs-deletion {
+  color: var(--hl-deleted);
+  background: var(--hl-deleted-bg);
+}
+.hljs-addition {
+  color: var(--hl-added);
+  background: var(--hl-added-bg);
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+
+/* Lightbox -------------------------------------------------------------- */
+
+/* Scoped body > because heading ids are user content: a document titled
+   "Lightbox" renders <h1 id="lightbox">, and an unscoped rule would turn that
+   heading into a fullscreen overlay. The backdrop stays dark in both themes;
+   the display rules below would otherwise defeat the hidden attribute, hence
+   the explicit [hidden]. */
+body > #lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 20; /* above the ctx-menu's 10 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  background: rgba(0, 0, 0, 0.78);
+  cursor: zoom-out;
+}
+
+body > #lightbox[hidden] {
+  display: none;
+}
+
+body > #lightbox.zoomed {
+  display: block; /* flex centering fights scroll; margin:auto takes over */
+}
+
+body > #lightbox > img,
+body > #lightbox > svg {
+  display: block;
+  cursor: zoom-out;
+}
+
+body > #lightbox.zoomed > img,
+body > #lightbox.zoomed > svg {
+  margin: auto;
+}
+
+body > #lightbox.zoomable:not(.zoomed) > img,
+body > #lightbox.zoomable:not(.zoomed) > svg {
+  cursor: zoom-in;
+}
+
+/* A light-theme diagram is transparent, and unreadable on the dark scrim. */
+body > #lightbox > svg {
+  background: var(--bg);
+  border-radius: 8px;
+}
+
+/* Scoped body > like the lightbox: "# Offline" renders <h1 id="offline">. */
+body > #offline {
+  position: fixed;
+  inset: 0;
+  z-index: 30; /* above the lightbox and the ctx-menu */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--bg);
+}
+
+body > #offline[hidden] {
+  display: none;
+}
+
+body > #offline .offline-card {
+  max-width: 34rem;
+  color: var(--fg);
+}
+
+body > #offline h2 {
+  margin: 0 0 12px;
+  font-size: 20px;
+}
+
+body > #offline p {
+  margin: 0 0 10px;
+  color: var(--fg-muted);
+}
+
+body > #offline pre {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  background: var(--bg-code);
+  border-radius: 6px;
+  user-select: all;
+}
+
+body > #offline button {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+  padding: 4px 12px;
+}
+
+body > #offline button:hover {
+  background: var(--hover);
+}
+
+/* States --------------------------------------------------------------- */
+
+.notice {
+  color: var(--fg-muted);
+}
+
+.notice code {
+  background: var(--bg-code);
+  border-radius: 5px;
+  padding: 0.2em 0.4em;
+}
+
+/*
+ * Narrow screens -----------------------------------------------------------
+ *
+ * Three columns do not fit on a phone. The answer is not to hide the panes that
+ * will not fit - that leaves a reader on a phone with one document and no way to
+ * reach another - but to take them out of the grid and float them over it. A pane
+ * that will not fit becomes an overlay drawer, off-canvas until asked for, opened
+ * from a trigger in the mode bar and dismissed by the scrim behind it.
+ *
+ * The state is data-drawer on the root, set by app.js. One attribute, not two,
+ * because two drawers would share one scrim and one screen. It is deliberately
+ * not persisted: mdx:panes is the reader's column-width preference, and tapping a
+ * drawer shut is not a statement about that.
+ *
+ * app.js asks the pane whether it is currently a drawer rather than repeating
+ * these widths, so a breakpoint moved here needs no matching edit there. The two
+ * numbers do have to stay in step with the min-width queries in the Drawers
+ * section above, which turn the rail off exactly where the drawer takes over.
+ */
+
+body > #drawer-scrim {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 8; /* over the grid, under the drawer at 9 and the ctx-menu at 10 */
+  background: rgba(0, 0, 0, 0.4);
+}
+
+:root[data-drawer] body > #drawer-scrim {
+  display: block;
+}
+
+@media (max-width: 1100px) {
+  #app {
+    grid-template-columns: var(--pane-left) minmax(0, 1fr);
+  }
+
+  #outline {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 9;
+    width: min(320px, 86vw);
+    transform: translateX(100%);
+    transition: transform 0.2s ease;
+    box-shadow: -8px 0 24px rgb(0 0 0 / 18%);
+  }
+
+  :root[data-drawer='right'] #outline {
+    transform: none;
+  }
+
+  /* Inside a drawer the pane toggle is the way out of it, not a way to narrow it. */
+  #toggle-right::before {
+    content: '×';
+  }
+
+  #open-right {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 760px) {
+  #app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #explorer {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 9;
+    width: min(300px, 84vw);
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+    box-shadow: 8px 0 24px rgb(0 0 0 / 18%);
+  }
+
+  :root[data-drawer='left'] #explorer {
+    transform: none;
+  }
+
+  #toggle-left::before {
+    content: '×';
+  }
+
+  #open-left {
+    display: inline-flex;
+  }
+
+  /* The document gets the width back that the columns were taking. */
+  .markdown-body {
+    padding: 24px 16px max(40vh, calc(var(--rd-dock-h, 0px) + 24px));
+  }
+
+  /* Must move with .markdown-body: the words are not allowed to jump sideways
+     when the mode changes. */
+  #editor {
+    padding: 24px 16px max(40vh, calc(var(--rd-dock-h, 0px) + 24px));
+  }
+
+  #modebar {
+    gap: 8px;
+    padding: 6px 8px;
+  }
+
+  /* A row sized for a mouse pointer is not sized for a fingertip. Each keeps the
+     asymmetry it had: the search file heading sits tight above its own lines, and
+     a line keeps the left indent that puts it under that heading. */
+  #tree a.file,
+  #tree details > summary {
+    padding: 9px 10px;
+  }
+
+  #tree a.search-file {
+    padding: 12px 10px 4px;
+  }
+
+  #tree a.search-line {
+    padding: 7px 10px 7px 16px;
+  }
+
+  .pane-head button,
+  body > #ctx-menu button {
+    padding: 9px 12px;
+  }
+
+  .tab-link {
+    padding: 10px 4px 10px 10px;
+  }
+
+  .tab-close {
+    padding: 8px 10px 8px 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #explorer,
+  #outline {
+    transition: none;
+  }
+}
+
+/* A content-search hit's block, flashed once so the eye finds it after the jump.
+   box-shadow rather than padding or border, so nothing reflows. */
+.markdown-body .line-hit {
+  animation: line-hit 1.6s ease-out;
+}
+
+@keyframes line-hit {
+  0%,
+  40% {
+    background-color: var(--accent-bg);
+    box-shadow: 0 0 0 4px var(--accent-bg);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 4px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .markdown-body .line-hit {
+    animation: none;
+  }
+}
+
+/* Plugin dock --------------------------------------------------------------
+
+   Every rule is scoped to a direct child of body: a document heading becomes an
+   id, and raw html in a document can carry any class, but neither is ever a
+   child of body. z-index 7 keeps the drawers (8, 9), the comment composer and
+   the menus (10), the lightbox (20), the toasts (25) and the offline screen
+   (30) above it. */
+body > .rd-dock {
+  position: fixed;
+  bottom: 0;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  max-width: 100vw;
+  padding: 0 12px;
+  pointer-events: none;
+}
+
+body > .rd-dock > * {
+  pointer-events: auto;
+}
+
+body > .rd-dock .rd-dock-resize {
+  height: 6px;
+  margin: 0 8px -3px;
+  cursor: ns-resize;
+}
+
+body > .rd-dock[data-collapsed='true'] .rd-dock-resize {
+  cursor: default;
+}
+
+body > .rd-dock .rd-dock-bar {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: var(--bg-pane);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
+}
+
+body > .rd-dock[data-collapsed='false'] .rd-dock-bar {
+  box-shadow: none;
+}
+
+body > .rd-dock .rd-dock-tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+body > .rd-dock .rd-dock-tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  max-width: 22rem;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+body > .rd-dock .rd-dock-tab[aria-selected='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--fg);
+}
+
+body > .rd-dock .rd-dock-title {
+  font-weight: 600;
+}
+
+body > .rd-dock .rd-dock-summary,
+body > .rd-dock .rd-dock-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body > .rd-dock .rd-dock-detail {
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+body > .rd-dock .rd-dock-mark--ok {
+  color: var(--rd-ok);
+  opacity: 0.6;
+}
+
+body > .rd-dock .rd-dock-mark--attention {
+  color: var(--rd-attention);
+}
+
+body > .rd-dock .rd-dock-mark--critical {
+  color: var(--rd-critical);
+}
+
+body > .rd-dock .rd-dock-scroll,
+body > .rd-dock .rd-dock-toggle {
+  flex: none;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+body > .rd-dock .rd-dock-scroll[hidden] {
+  display: none;
+}
+
+body > .rd-dock .rd-dock-panels {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-top: 0;
+  background: var(--bg);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
+}
+
+body > .rd-dock .rd-dock-panels[hidden],
+body > .rd-dock .rd-dock-panel[hidden],
+body > .rd-dock .rd-dock-host[hidden],
+body > .rd-dock .rd-dock-message[hidden] {
+  display: none;
+}
+
+body > .rd-dock .rd-dock-panel {
+  height: 100%;
+  overflow: auto;
+  padding: 12px 14px;
+  outline: none;
+}
+
+body > .rd-dock .rd-dock-message {
+  color: var(--fg-muted);
+}
+
+body > .rd-dock .rd-dock-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+body > .rd-toasts {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + max(env(safe-area-inset-bottom), var(--rd-dock-h, 0px)));
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+body > .rd-toasts .rd-toast {
+  max-width: 24rem;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-pane);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  color: var(--fg);
+  pointer-events: auto;
+}
+
+body > .rd-toasts .rd-toast--ok {
+  border-left: 3px solid var(--rd-ok);
+}
+
+body > .rd-toasts .rd-toast--attention {
+  border-left: 3px solid var(--rd-attention);
+}
+
+body > .rd-toasts .rd-toast--critical {
+  border-left: 3px solid var(--rd-critical);
+}
+
+@media (max-width: 760px) {
+  body > .rd-dock {
+    right: 0;
+    left: 0;
+    padding: 0;
+  }
+
+  body > .rd-dock .rd-dock-bar {
+    min-height: 40px;
+    border-right: 0;
+    border-left: 0;
+    border-radius: 0;
+  }
+
+  body > .rd-dock .rd-dock-panels {
+    border-right: 0;
+    border-left: 0;
+  }
+
+  body > .rd-dock .rd-dock-bar,
+  body > .rd-dock[data-collapsed='false'] .rd-dock-panels {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  body > .rd-dock[data-collapsed='false'] .rd-dock-bar {
+    padding-bottom: 0;
+  }
+}
+
+@media print {
+  body > .rd-dock,
+  body > .rd-toasts {
+    display: none;
+  }
+}

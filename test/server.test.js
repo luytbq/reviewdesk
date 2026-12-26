@@ -6,9 +6,9 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
-import { resolveRoot } from '../src/paths.js';
-import { createApp, listen, normalizePrefix } from '../src/server.js';
-import { clearTreeCache } from '../src/tree.js';
+import { resolveRoot } from '../src/workspace/paths.js';
+import { createApp, listen, normalizePrefix } from '../src/server/server.js';
+import { clearTreeCache } from '../src/workspace/tree.js';
 
 /**
  * fetch() treats Host as a forbidden header and drops it silently, so a Host
@@ -29,7 +29,7 @@ function rawGet(port, reqPath, headers = {}) {
 }
 
 async function fixture() {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-server-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-server-'));
   const root = await resolveRoot(tmp);
   await fs.mkdir(path.join(root, 'docs', 'img'), { recursive: true });
   await fs.writeFile(path.join(root, 'README.md'), '# Hello\n\n## Café\n');
@@ -100,7 +100,7 @@ test('server', async (t) => {
   });
 
   await t.test('rejects a symlink escaping root', async (st) => {
-    const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-out-'));
+    const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-out-'));
     await fs.writeFile(path.join(outside, 'secret.md'), '# leak');
     st.after(() => fs.rm(outside, { recursive: true, force: true }));
 

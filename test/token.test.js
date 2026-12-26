@@ -5,14 +5,14 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { resolveRoot } from '../src/paths.js';
-import { createApp, listen } from '../src/server.js';
-import { clearTreeCache } from '../src/tree.js';
+import { resolveRoot } from '../src/workspace/paths.js';
+import { createApp, listen } from '../src/server/server.js';
+import { clearTreeCache } from '../src/workspace/tree.js';
 
 const TOKEN = 'tok_EN-0123456789abcdef';
 
 async function start(opts = {}) {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-token-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-token-'));
   const root = await resolveRoot(tmp);
   await fs.writeFile(path.join(root, 'a.md'), '# a\n');
   clearTreeCache();
@@ -30,7 +30,7 @@ async function start(opts = {}) {
       req.on('error', reject);
       req.end(body);
     });
-  const cookie = `mdx-token-${port}=${TOKEN}`;
+  const cookie = `rd-token-${port}=${TOKEN}`;
   return { root, port, request, cookie, stop: () => new Promise((r) => server.close(r)) };
 }
 
@@ -71,7 +71,7 @@ test('the page asked for with the right token sets the cookie and redirects to i
     assert.equal(res.headers.location, '/?path=a.md');
     assert.equal(res.headers['referrer-policy'], 'no-referrer');
     const [setCookie] = res.headers['set-cookie'];
-    assert.match(setCookie, new RegExp(`^mdx-token-${port}=${TOKEN};`));
+    assert.match(setCookie, new RegExp(`^rd-token-${port}=${TOKEN};`));
     assert.match(setCookie, /HttpOnly/);
     assert.match(setCookie, /SameSite=Lax/);
   } finally {
@@ -128,6 +128,6 @@ test('a password replaces the token', async () => {
 });
 
 test('a token with characters a cookie cannot carry is refused', async () => {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-token-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-token-'));
   assert.throws(() => createApp({ root: tmp, token: 'abc;def\r\nX-Evil: 1-long-enough' }));
 });

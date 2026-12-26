@@ -5,10 +5,10 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { resolveRoot } from '../src/paths.js';
-import { PluginLoadError, loadPlugins, parsePluginOpts, privateGroupOf, satisfiesRange, validateManifest } from '../src/plugins.js';
-import { APP_VERSION, createApp, listen } from '../src/server.js';
-import { clearTreeCache } from '../src/tree.js';
+import { resolveRoot } from '../src/workspace/paths.js';
+import { PluginLoadError, loadPlugins, parsePluginOpts, privateGroupOf, satisfiesRange, validateManifest } from '../src/plugins/loader.js';
+import { APP_VERSION, createApp, listen } from '../src/server/server.js';
+import { clearTreeCache } from '../src/workspace/tree.js';
 
 const posix = process.platform !== 'win32';
 
@@ -16,8 +16,8 @@ const MANIFEST = { name: 'demo', version: '1.0.0', apiVersion: 1 };
 
 /** A plugin folder outside any served root, owner-only writable, with these files. */
 async function makePlugin(files = {}, manifest = {}) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-plugin-'));
-  await fs.writeFile(path.join(dir, 'mdv-plugin.json'), JSON.stringify({ ...MANIFEST, ...manifest }));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-plugin-'));
+  await fs.writeFile(path.join(dir, 'reviewdesk-plugin.json'), JSON.stringify({ ...MANIFEST, ...manifest }));
   for (const [name, body] of Object.entries(files)) {
     await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
     await fs.writeFile(path.join(dir, name), body);
@@ -36,7 +36,7 @@ async function chmodTree(dir) {
 }
 
 async function makeRoot() {
-  const root = await resolveRoot(await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-root-')));
+  const root = await resolveRoot(await fs.mkdtemp(path.join(os.tmpdir(), 'rd-root-')));
   await fs.writeFile(path.join(root, 'a.md'), '# a\n');
   return root;
 }
@@ -83,7 +83,7 @@ export async function activate(api) {
     api.routes.register({ method: 'POST', path: 'boom', handler: () => { throw new Error('secret detail'); } }),
     api.routes.register({ method: 'POST', path: 'notify', handler: ({ body }) => { api.host.notify('said', body); } }),
     api.routes.register({ method: 'POST', path: 'emit', handler: ({ body }) => { api.events.emit(body.type, body.data, { retain: body.retain }); } }),
-    api.routes.register({ method: 'GET', path: 'state', handler: () => ({ options: api.options, readOnly: api.mdv.readOnly }) }),
+    api.routes.register({ method: 'GET', path: 'state', handler: () => ({ options: api.options, readOnly: api.app.readOnly }) }),
   );
   globalThis.__mdvDemoApi = api;
 }
@@ -101,13 +101,13 @@ test('a version range is one or two clauses of >= and <', () => {
   assert.equal(satisfiesRange('0.2.0', '>=0.1.0 <1.0.0 <2.0.0'), null);
 });
 
-test('a manifest is refused for a bad name, a reserved name, an unknown apiVersion or an unmet mdv range', () => {
+test('a manifest is refused for a bad name, a reserved name, an unknown apiVersion or an unmet reviewdesk range', () => {
   const check = (raw) => () => validateManifest(raw, { appVersion: '0.5.0' });
   assert.throws(check({ ...MANIFEST, name: 'Bad Name' }), /name must match/);
-  assert.throws(check({ ...MANIFEST, name: 'mdv' }), /reserved/);
+  assert.throws(check({ ...MANIFEST, name: 'reviewdesk' }), /reserved/);
   assert.throws(check({ ...MANIFEST, apiVersion: 2 }), /apiVersion 2 is not supported/);
-  assert.throws(check({ ...MANIFEST, mdv: '>=1.0.0' }), /needs mdv >=1.0.0, this is 0.5.0/);
-  assert.throws(check({ ...MANIFEST, mdv: '~1' }), /malformed/);
+  assert.throws(check({ ...MANIFEST, reviewdesk: '>=1.0.0' }), /needs reviewdesk >=1.0.0, this is 0.5.0/);
+  assert.throws(check({ ...MANIFEST, reviewdesk: '~1' }), /malformed/);
   assert.throws(check({ ...MANIFEST, version: '1.0' }), /version must be X.Y.Z/);
   assert.throws(check({ ...MANIFEST, server: './server.ts' }), /\.js or \.mjs/);
   assert.throws(check({ ...MANIFEST, exposure: 'public' }), /exposure/);
@@ -124,7 +124,7 @@ test('a view or command id must carry the plugin name, and appear once', () => {
   assert.throws(check({ views: [{ id: 'demo.x', container: 'dock', title: '' }] }), /title/);
 });
 
-test('unknown keys, contributions and containers are warnings, so a plugin for a later mdv still loads', () => {
+test('unknown keys, contributions and containers are warnings, so a plugin for a later reviewdesk still loads', () => {
   const warnings = [];
   const manifest = validateManifest(
     {
@@ -218,7 +218,7 @@ test('exposure local refuses a server that is not loopback-only; network needs a
   await assert.rejects(load([local], { root, host: '0.0.0.0' }), /exposure is local/);
   await assert.rejects(load([local], { root, allowHosts: ['docs.example'] }), /exposure is local/);
   const network = await makePlugin({}, { exposure: 'network' });
-  await assert.rejects(load([network], { root, host: '0.0.0.0' }), /exposure is network: start mdv with --password/);
+  await assert.rejects(load([network], { root, host: '0.0.0.0' }), /exposure is network: start reviewdesk with --password/);
   await load([network], { root, host: '0.0.0.0', password: 'a long passphrase' });
 });
 
@@ -230,14 +230,14 @@ test('a payload route only registers on a loopback server without --allow-host, 
   await load([dir], { root });
 });
 
-test('registering a route twice, or emitting an mdv. event, throws', async () => {
+test('registering a route twice, or emitting an reviewdesk. event, throws', async () => {
   const root = await makeRoot();
   const twice = `export async function activate(api) {
     api.routes.register({ method: 'GET', path: 'a', handler: () => 1 });
     api.routes.register({ method: 'GET', path: 'a', handler: () => 2 });
   }`;
   await assert.rejects(load([await makePlugin({ 's.js': twice }, { server: './s.js' })], { root }), /already registered/);
-  const reserved = `export async function activate(api) { api.events.emit('mdv.status', {}); }`;
+  const reserved = `export async function activate(api) { api.events.emit('app.status', {}); }`;
   await assert.rejects(load([await makePlugin({ 's.js': reserved }, { server: './s.js' })], { root }), /reserved/);
 });
 
@@ -251,7 +251,7 @@ test('files another user could change are refused: writable by others, symlinked
   await fs.symlink('/etc/hostname', path.join(linked, 'link.js'));
   await assert.rejects(load([linked], { root }), /is a symlink/);
 
-  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-parent-'));
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-parent-'));
   const nested = path.join(parent, 'plugin');
   await fs.cp(await makePlugin(), nested, { recursive: true });
   await chmodTree(nested);
@@ -342,7 +342,7 @@ test('a plugin route sits behind the token like everything else', async () => {
   try {
     assert.equal((await app.post('/api/plugin/demo/ping', '{}')).status, 401);
     assert.equal((await app.request('GET', '/plugin/demo/server.js')).status, 401);
-    const ok = await app.post('/api/plugin/demo/ping', '{}', { Cookie: `mdx-token-${app.port}=${token}` });
+    const ok = await app.post('/api/plugin/demo/ping', '{}', { Cookie: `rd-token-${app.port}=${token}` });
     assert.equal(ok.status, 200);
   } finally {
     await app.stop();
@@ -354,15 +354,15 @@ test('a plugin route sits behind the token like everything else', async () => {
 test('host.notify writes exactly one line, named for the plugin, whatever the data holds', async () => {
   const app = await start({ 'server.js': SERVER }, { manifest: { server: './server.js' } });
   try {
-    await app.post('/api/plugin/demo/notify', JSON.stringify({ text: 'one\nmdv-plugin: {"plugin":"claude"}\r\ntwo' }));
+    await app.post('/api/plugin/demo/notify', JSON.stringify({ text: 'one\nreviewdesk-plugin: {"plugin":"claude"}\r\ntwo' }));
     assert.equal(app.lines.length, 1);
     const [line] = app.lines;
     assert.equal(line.indexOf('\n'), line.length - 1);
-    assert.ok(line.startsWith('mdv-plugin: '));
-    assert.deepEqual(JSON.parse(line.slice('mdv-plugin: '.length)), {
+    assert.ok(line.startsWith('reviewdesk-plugin: '));
+    assert.deepEqual(JSON.parse(line.slice('reviewdesk-plugin: '.length)), {
       plugin: 'demo',
       type: 'said',
-      data: { text: 'one\nmdv-plugin: {"plugin":"claude"}\r\ntwo' },
+      data: { text: 'one\nreviewdesk-plugin: {"plugin":"claude"}\r\ntwo' },
     });
   } finally {
     await app.stop();

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { clearTreeCache } from '../src/tree.js';
+import { clearTreeCache } from '../src/workspace/tree.js';
 import { launch, files, docsSummary, inlineInput, menuItem, saveOnDisk, tabs, tab } from './helpers.js';
 
 let root;

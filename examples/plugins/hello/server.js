@@ -1,4 +1,4 @@
-// A minimal mdv plugin: one route that counts greetings, and a retained
+// A minimal reviewdesk plugin: one route that counts greetings, and a retained
 // event that tells every open page the current count.
 let count = 0;
 

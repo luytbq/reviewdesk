@@ -9,8 +9,8 @@ import {
   parseComment,
   replaceComment,
   shortenQuote,
-} from '../public/comments.js';
-import { renderMarkdown } from '../src/render.js';
+} from '../web/comments.js';
+import { renderMarkdown } from '../src/documents/markdown.js';
 
 const dataOf = (comment) => comment.slice('<!--'.length, -'-->'.length);
 
@@ -18,10 +18,10 @@ const dataOf = (comment) => comment.slice('<!--'.length, -'-->'.length);
 function commentOn(source, needle, text = 'fix') {
   const { html } = renderMarkdown(source, 'a.md');
   const before = html.slice(0, html.indexOf(needle));
-  const tag = [...before.matchAll(/<\w+[^>]* data-line="[^>]*>|<!--mdx-lines .*?-->/g)].at(-1)[0];
+  const tag = [...before.matchAll(/<\w+[^>]* data-line="[^>]*>|<!--rd-lines .*?-->/g)].at(-1)[0];
   const attr = (name) => new RegExp(` data-line-${name}="([^"]*)"`).exec(tag)?.[1];
   const { note, indent } = tag.startsWith('<!--')
-    ? JSON.parse(tag.slice('<!--mdx-lines '.length, -3))
+    ? JSON.parse(tag.slice('<!--rd-lines '.length, -3))
     : { note: Number(attr('note') ?? attr('end')), indent: attr('indent') ?? '' };
   return insertComment(source, note, indent, formatComment({ quote: '', text }));
 }

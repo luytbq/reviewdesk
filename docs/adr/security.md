@@ -1,0 +1,122 @@
+# Security
+
+Every security decision in Reviewdesk, by area. The code-level invariants (the order of locks, which test pins what) are in .claude/CLAUDE.md; the plugin threat model is in docs/plugin-design.md, section 13.
+
+## Baseline
+
+### Listen on loopback only and refuse unknown Host headers
+
+Status: Accepted
+
+By default Reviewdesk binds 127.0.0.1 and refuses any request whose Host is not a loopback name. Opening it up takes an explicit --host and --allow-host.
+
+Why: it stops DNS rebinding from a web page the user has open.
+
+### Every request needs a token or a signed-in session
+
+Status: Accepted
+
+Without --password, each run makes a token (or takes REVIEWDESK_TOKEN), prints it in the link, and the page trades it for an HttpOnly cookie. With --password, every route except sign-in requires a session. --no-token turns the token off.
+
+Why: every user on the machine can reach a loopback port, and a non-browser client sets Origin to whatever it likes.
+
+### Every write goes through the same locks, in the same order
+
+Status: Accepted
+
+The order: --read-only, an Origin that is the page's own, Content-Type application/json, then the path check. Saving never creates a file.
+
+Why: the Host check does not stop CSRF; Origin plus Content-Type forces a foreign page into a preflight nobody answers.
+
+### Document content never runs on the page
+
+Status: Accepted
+
+The Content-Security-Policy allows scripts only from /static/ and the page's own inline scripts by hash. Tags that act on the whole page and attributes that lift an element into the top layer are shown as text. The document pane has contain: paint. Files served from /files carry a sandbox CSP.
+
+Why: a document's HTML is kept so it renders, so the barrier is the page's policy, not an HTML filter.
+
+### Only one request leaves the machine
+
+Status: Accepted
+
+The check for a newer version on npm, at most once a day, silent on failure, and off through an environment variable.
+
+## Document types
+
+### HTML and SVG are shown only as source
+
+Status: Accepted
+
+For code and text types, content is always escaped. HTML and SVG never become live DOM. An SVG viewed as an image goes through /files with its sandbox CSP.
+
+### Secret files are blocked by default
+
+Status: Accepted
+
+The default block list: .env, .pem, .key, id_rsa, credentials. Serving them takes an explicit flag.
+
+Why: once files beyond markdown can be viewed, Reviewdesk could leak secrets easily, above all through a tunnel.
+
+## Comments
+
+### Only the core writes the comment file, and the core stamps the author
+
+Status: Accepted
+
+The routes that add and resolve comments carry every lock a write does. The core stamps the author and the handler from the channel the request came through (the page, which plugin, Claude's tool), never from what the caller claims. A plugin cannot pass itself off as the user.
+
+### Planted comments are never handed to an agent as the user's words
+
+Status: Accepted
+
+A cloned repo can already contain .reviewdesk/comments.md. Whatever hands comments to an agent (the Claude plugin, say) snapshots the set of comment ids when it starts and passes on only comments created after that.
+
+Why: a comment that reaches Claude is read as the user speaking, and Claude can run shell commands.
+
+### Heading fields hold no line breaks or control characters
+
+Status: Accepted
+
+The core refuses to write a field containing a line break or a control character, the document path included.
+
+Why: a line break in a path would open a forged comment in the file.
+
+### Comment bodies and quotes are untrusted data
+
+Status: Accepted
+
+Whatever puts a comment into a prompt forces it onto one line or marks it clearly as a quotation, never splices it in bare.
+
+## Plugins
+
+### Two trust levels, separate from contribution kinds
+
+Status: Accepted
+
+1. A plugin with a server half runs inside the Reviewdesk process and is trusted like the reviewdesk command itself. For it, the capabilities in the manifest are a contract, not a barrier: any bypass is outside the contract and visible in review.
+2. A plugin with only a page half that parses untrusted content, such as a lens, runs in a sandboxed cross-origin iframe with no network, receives only the bytes of the open file, and cannot call the core's API.
+
+Why: Node has no real isolation boundary for code sharing a process. A lens parses files that came from outside, and its interface is narrow enough (bytes in, view and anchors out) to isolate cheaply.
+
+### Content taken from a document is untrusted for every plugin
+
+Status: Accepted
+
+File names, titles, quotes and selections can all be written by a stranger. A route that receives an intent sets payload false; a route whose content goes to an agent must declare payload true.
+
+### Plugin exposure
+
+Status: Accepted
+
+exposure local (the default): not loaded when Reviewdesk is open to the network. exposure network: loadable, but requires --password. A route that declares a payload registers only when Reviewdesk binds loopback without --allow-host.
+
+### Only the user at the command line decides which plugins load
+
+Status: Proposed
+
+1. The plugin list lives only in the user's global plugin file (plugins.md): no configuration file in the served directory, no environment variable choosing plugins, no route that loads a plugin, no enabling or disabling from the page.
+2. plugins.json has mode 0600. The file and every directory from it up to the root must meet the same ownership conditions as a plugin directory (owned by the user or root, not writable by others, writable by the group only when it is the user's private group). Otherwise no plugin loads, with a clear error.
+3. The configuration directory is blocked from being served or written, like the secret block list, even when the user serves their home directory.
+
+Why: a configuration file in the served directory would let a cloned repo load its own code. Without blocking the configuration directory, a Reviewdesk page allowed to write JSON files could edit the plugin list.

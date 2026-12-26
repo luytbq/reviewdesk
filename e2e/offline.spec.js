@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 
 import { launch } from './helpers.js';
-import { createApp, listen } from '../src/server.js';
+import { createApp, listen } from '../src/server/server.js';
 
 let root;
 let server;

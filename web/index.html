@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>reviewdesk</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📖</text></svg>" />
+    <script>
+      // Before first paint, so a dark theme or a closed pane does not flash open.
+      try {
+        const theme = localStorage.getItem('mdx:theme');
+        if (theme) document.documentElement.dataset.theme = theme;
+
+        const panes = JSON.parse(localStorage.getItem('mdx:panes') ?? '{}');
+        if (panes.left === 'closed') document.documentElement.dataset.left = 'closed';
+        if (panes.right === 'closed') document.documentElement.dataset.right = 'closed';
+      } catch {}
+    </script>
+    <!--
+      Relative, not rooted at the origin: --prefix mounts the app under a url
+      path, and this file is served byte for byte off disk, so nothing can tell
+      it where that is. Resolving against the document's own url does. The server
+      redirects the bare mount point to its trailing slash so this always lands
+      inside the mount.
+    -->
+    <link rel="stylesheet" href="static/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <nav id="explorer" aria-label="Files">
+        <div class="pane-head">
+          <span class="pane-title">Explorer</span>
+          <div class="pane-actions">
+            <button id="sign-out" type="button" hidden title="Sign out" aria-label="Sign out">⏻</button>
+            <button id="shutdown" type="button" hidden title="Stop reviewdesk" aria-label="Stop reviewdesk">■</button>
+            <button id="theme" type="button" title="Toggle theme" aria-label="Toggle theme">◑</button>
+            <button
+              id="toggle-left"
+              class="pane-toggle"
+              type="button"
+              title="Collapse the explorer  ["
+              aria-label="Collapse the explorer"
+              aria-expanded="true"
+              aria-controls="tree"
+            ></button>
+          </div>
+        </div>
+        <!--
+          Outside #tree on purpose. renderTree replaces the whole of #tree, and
+          the tree is polled every ten seconds, so an input in there would lose
+          the caret out from under whoever was typing into it.
+        -->
+        <div id="search-row">
+          <input
+            id="search"
+            type="search"
+            placeholder="Filter files"
+            aria-label="Filter files"
+            aria-controls="tree"
+            autocomplete="off"
+            autocorrect="off"
+            spellcheck="false"
+          />
+          <!--
+            Name filters file paths on the client, instantly. Text searches file
+            contents on the server. They render into the same #tree below.
+          -->
+          <div id="search-modes" class="modes" role="group" aria-label="Search mode">
+            <button id="search-name" type="button" aria-pressed="true">Name</button>
+            <button id="search-text" type="button" aria-pressed="false">Text</button>
+          </div>
+        </div>
+
+        <div id="tree"></div>
+
+        <div id="app-version"></div>
+      </nav>
+
+      <!--
+        The mode bar sits outside #content, not sticky inside it. #content is the
+        scroll container scrollspy measures against, and a bar inside it would
+        move the geometry the outline highlight is calibrated to.
+      -->
+      <div id="main">
+        <!--
+          Pinned files. Outside #content for the same reason as the mode bar, and
+          hidden entirely (not emptied) while nothing is pinned, so an unpinned
+          session pays no height for it.
+        -->
+        <div id="tabbar" hidden></div>
+
+        <!--
+          The two drawer triggers live here because the mode bar is the only bar
+          that is always on screen: a pane narrow enough to become an overlay
+          takes its own toggle off-canvas with it, so the way back in cannot live
+          inside the pane. CSS alone decides whether they show, so rotating a
+          phone cannot leave them out of step with the layout.
+        -->
+        <div id="modebar">
+          <button
+            id="open-left"
+            class="drawer-trigger"
+            type="button"
+            title="Files"
+            aria-label="Show the file explorer"
+            aria-controls="explorer"
+          >
+            ☰
+          </button>
+          <span id="doc-path"></span>
+          <div class="mode-actions">
+            <span id="save-status" role="status"></span>
+            <span id="dirty" hidden title="Unsaved changes">●</span>
+            <div class="modes" role="group" aria-label="Mode">
+              <button id="mode-view" type="button" aria-pressed="true">View</button>
+              <button id="mode-edit" type="button" aria-pressed="false">Edit</button>
+            </div>
+            <button id="save" type="button" hidden disabled title="Save  Ctrl+S">Save</button>
+            <button
+              id="open-right"
+              class="drawer-trigger"
+              type="button"
+              title="Outline"
+              aria-label="Show the outline"
+              aria-controls="outline"
+            >
+              ≡
+            </button>
+          </div>
+        </div>
+
+        <div id="banner" role="alert" hidden></div>
+
+        <main id="content">
+          <article id="doc" class="markdown-body"></article>
+        </main>
+
+        <textarea
+          id="editor"
+          hidden
+          spellcheck="false"
+          autocapitalize="off"
+          autocomplete="off"
+          aria-label="Markdown source"
+        ></textarea>
+      </div>
+
+      <aside id="outline" aria-label="Outline">
+        <div class="pane-head">
+          <button
+            id="toggle-right"
+            class="pane-toggle"
+            type="button"
+            title="Collapse the outline  ]"
+            aria-label="Collapse the outline"
+            aria-expanded="true"
+            aria-controls="toc"
+          ></button>
+          <div class="pane-title pane-tabs" role="group" aria-label="Right pane">
+            <button id="tab-outline" type="button" aria-pressed="true" aria-controls="toc">Outline</button>
+            <button id="tab-comments" type="button" aria-pressed="false" aria-controls="comment-list">
+              Comments <span id="comment-count"></span>
+            </button>
+          </div>
+        </div>
+        <nav id="toc"></nav>
+        <nav id="comment-list" aria-label="Comments" hidden></nav>
+      </aside>
+    </div>
+
+    <!--
+      Catches the tap that dismisses an open drawer, so that tap cannot also
+      activate whatever it landed on in the document underneath. A direct child of
+      body, and every rule for it is scoped that way, because a heading reading
+      "# Drawer scrim" would otherwise claim this id.
+    -->
+    <div id="drawer-scrim"></div>
+
+    <!--
+      Covers the whole app while the server is unreachable, so nothing on screen
+      passes for current. A direct child of body for the same reason as the scrim.
+    -->
+    <div id="offline" role="alertdialog" aria-labelledby="offline-title" hidden>
+      <div class="offline-card">
+        <h2 id="offline-title">reviewdesk has stopped</h2>
+        <p id="offline-reason">The server behind this page is not running, so what was on screen may no longer match the files.</p>
+        <p>Start it again on the same port and this page reconnects by itself:</p>
+        <pre id="offline-command"></pre>
+        <p id="offline-dirty" hidden>Your unsaved changes are still in the editor.</p>
+        <button id="offline-keep" type="button" hidden>Keep editing</button>
+      </div>
+    </div>
+
+    <script type="module" src="static/app.js"></script>
+  </body>
+</html>

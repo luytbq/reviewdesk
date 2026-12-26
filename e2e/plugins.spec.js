@@ -3,21 +3,21 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { loadPlugins } from '../src/plugins.js';
-import { APP_VERSION, createApp, listen } from '../src/server.js';
+import { loadPlugins } from '../src/plugins/loader.js';
+import { APP_VERSION, createApp, listen } from '../src/server/server.js';
 import { HELLO_PLUGIN, launch } from './helpers.js';
 
 const FIXTURES = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures', 'plugins');
 const PROBE = path.join(FIXTURES, 'probe');
 const BROKEN = path.join(FIXTURES, 'broken');
 
-const dock = (page) => page.locator('body > .mdx-dock');
+const dock = (page) => page.locator('body > .rd-dock');
 const tab = (page, name) => dock(page).getByRole('tab', { name: new RegExp(`^${name}`) });
 const probe = (page) => page.evaluate(() => window.__probe);
-const panelText = (page) => dock(page).locator('.mdx-dock-panel:not([hidden])').innerText();
+const panelText = (page) => dock(page).locator('.rd-dock-panel:not([hidden])').innerText();
 const shadowOf = (page, id) =>
   dock(page)
-    .locator('.mdx-dock-panel:not([hidden]) .mdx-dock-host')
+    .locator('.rd-dock-panel:not([hidden]) .rd-dock-host')
     .evaluateHandle((host, sel) => host.shadowRoot.querySelector(sel), id);
 
 let app;
@@ -43,9 +43,9 @@ test('the tabs come from the manifest before the client module has loaded', asyn
   });
   await page.goto(`${app.base}/`);
   await expect(tab(page, 'Hello')).toBeVisible();
-  await expect(dock(page).locator('.mdx-dock-message')).toHaveText('Loading…');
+  await expect(dock(page).locator('.rd-dock-message')).toHaveText('Loading…');
   release();
-  await expect(dock(page).locator('.mdx-dock-summary')).toHaveText('0');
+  await expect(dock(page).locator('.rd-dock-summary')).toHaveText('0');
 });
 
 test('views resolve lazily unless they ask to resolve early; a throwing view breaks only itself', async ({ page }) => {
@@ -58,17 +58,17 @@ test('views resolve lazily unless they ask to resolve early; a throwing view bre
   await expect.poll(async () => (await probe(page)).resolved).toEqual(['probe.early', 'probe.lazy']);
 
   await tab(page, 'Broken').click();
-  await expect(dock(page).locator('.mdx-dock-panel:not([hidden])')).toContainText('The view could not be drawn: cannot draw');
-  await expect(tab(page, 'Broken').locator('.mdx-dock-mark')).toHaveClass(/critical/);
+  await expect(dock(page).locator('.rd-dock-panel:not([hidden])')).toContainText('The view could not be drawn: cannot draw');
+  await expect(tab(page, 'Broken').locator('.rd-dock-mark')).toHaveClass(/critical/);
 
   await tab(page, 'None').click();
-  await expect(dock(page).locator('.mdx-dock-panel:not([hidden])')).toContainText('The plugin does not provide this view', {
+  await expect(dock(page).locator('.rd-dock-panel:not([hidden])')).toContainText('The plugin does not provide this view', {
     timeout: 8000,
   });
-  // A view for a container this mdv does not have yet is simply not there.
+  // A view for a container this reviewdesk does not have yet is simply not there.
   await expect(tab(page, 'Side')).toHaveCount(0);
   await tab(page, 'Lazy').click();
-  await expect(dock(page).locator('.mdx-dock-panel:not([hidden])')).toContainText('lazy content');
+  await expect(dock(page).locator('.rd-dock-panel:not([hidden])')).toContainText('lazy content');
 });
 
 test('a command runs at once from its own activate, and a late listener still gets the retained event', async ({ page }) => {
@@ -100,7 +100,7 @@ test('switching files keeps the plugin connected and does not replay events it a
   await expect.poll(async () => (await probe(page)).events.at(-1)).toEqual({ n: 1, version: '1.0.0' });
 });
 
-test('typing in a view triggers none of mdv\'s shortcuts', async ({ page }) => {
+test('typing in a view triggers none of reviewdesk\'s shortcuts', async ({ page }) => {
   app = await launch({ plugins: [{ dir: PROBE }] });
   await page.goto(`${app.base}/`);
   const input = await shadowOf(page, '#probe-input');
@@ -137,13 +137,13 @@ test('the backtick opens and collapses the dock, which remembers it', async ({ p
   await page.locator('#doc').click();
   await page.keyboard.press('`');
   await expect(dock(page)).toHaveAttribute('data-collapsed', 'true');
-  await expect(dock(page).locator('.mdx-dock-panels')).toBeHidden();
+  await expect(dock(page).locator('.rd-dock-panels')).toBeHidden();
   await expect(tab(page, 'Early')).toContainText('ready'); // the label stays while collapsed
   await page.reload();
   await expect(dock(page)).toHaveAttribute('data-collapsed', 'true');
   await page.keyboard.press('`');
   await expect(dock(page)).toHaveAttribute('data-collapsed', 'false');
-  await expect(dock(page).locator('.mdx-dock-panel:not([hidden])')).toBeFocused();
+  await expect(dock(page).locator('.rd-dock-panel:not([hidden])')).toBeFocused();
 });
 
 test('the document keeps its last line clear of the dock', async ({ page }) => {
@@ -152,7 +152,7 @@ test('the document keeps its last line clear of the dock', async ({ page }) => {
   await expect(dock(page)).toBeVisible();
   const [padding, height] = await page.evaluate(() => [
     parseFloat(getComputedStyle(document.querySelector('#doc')).paddingBottom),
-    document.querySelector('body > .mdx-dock').offsetHeight,
+    document.querySelector('body > .rd-dock').offsetHeight,
   ]);
   expect(padding).toBeGreaterThanOrEqual(height);
 });
@@ -171,8 +171,8 @@ test('a plugin that fails to start shows why in its view, and the others run', a
   app = await launch({ plugins: [{ dir: PROBE }, { dir: BROKEN }] });
   await page.goto(`${app.base}/`);
   await tab(page, 'Broken plugin').click();
-  await expect(dock(page).locator('.mdx-dock-panel:not([hidden])')).toContainText('Plugin Broken failed to start: missing setting');
-  await expect(tab(page, 'Broken plugin').locator('.mdx-dock-mark')).toHaveClass(/critical/);
+  await expect(dock(page).locator('.rd-dock-panel:not([hidden])')).toContainText('Plugin Broken failed to start: missing setting');
+  await expect(tab(page, 'Broken plugin').locator('.rd-dock-mark')).toHaveClass(/critical/);
   await expect.poll(async () => (await probe(page))?.self).toBe('ran');
 });
 
@@ -224,13 +224,13 @@ test('three tabs at once each keep one stream, and a request in the third does n
 });
 
 test('after the server comes back the plugin reconnects, and a changed plugin list asks for a reload', async ({ page }) => {
-  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-e2e-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-e2e-'));
   await fs.writeFile(path.join(tmp, 'README.md'), '# Back\n');
   const copy = async (version) => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mdx-plugin-'));
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-plugin-'));
     await fs.cp(PROBE, dir, { recursive: true });
-    const manifest = JSON.parse(await fs.readFile(path.join(dir, 'mdv-plugin.json'), 'utf8'));
-    await fs.writeFile(path.join(dir, 'mdv-plugin.json'), JSON.stringify({ ...manifest, version }));
+    const manifest = JSON.parse(await fs.readFile(path.join(dir, 'reviewdesk-plugin.json'), 'utf8'));
+    await fs.writeFile(path.join(dir, 'reviewdesk-plugin.json'), JSON.stringify({ ...manifest, version }));
     return dir;
   };
   const serve = async (version, port) => {
@@ -257,7 +257,7 @@ test('after the server comes back the plugin reconnects, and a changed plugin li
     running = await serve('1.0.1', running.port);
     await expect.poll(() => state.evaluate((el) => el.textContent), { timeout: 10_000 }).toBe('connected');
     await expect.poll(async () => (await probe(page)).events.at(-1), { timeout: 10_000 }).toEqual({ n: 0, version: '1.0.1' });
-    await expect(page.locator('#banner')).toContainText('The plugins of markdown-explorer changed');
+    await expect(page.locator('#banner')).toContainText('The plugins of reviewdesk changed');
   } finally {
     await close(running);
     await fs.rm(tmp, { recursive: true, force: true });

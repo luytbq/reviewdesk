@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Copy exactly one file out of the mermaid tarball into public/vendor/.
+ * Copy exactly one file out of the mermaid tarball into web/vendor/.
  *
  * Depending on mermaid instead would pull 111 packages and 154 MB onto every
  * user of this CLI, to serve a single self-contained 3.5 MB browser bundle.
@@ -14,7 +14,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VENDOR_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'vendor');
+const VENDOR_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web', 'vendor');
 const WANT = ['dist/mermaid.min.js', 'LICENSE'];
 
 async function registry(spec) {
