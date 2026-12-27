@@ -153,7 +153,7 @@ Existing z-index values in style.css: pane header 1, drawer backdrop 8, drawer 9
 Each plugin is a directory with a reviewdesk-plugin.json file at its top level. The command-line flag points to that directory:
 
 ```
-reviewdesk <document directory> --plugin <plugin directory> [--plugin-opt <name>.<key>=<value> ...] [--plugin ...]
+rdk <document directory> --plugin <plugin directory> [--plugin-opt <name>.<key>=<value> ...] [--plugin ...]
 ```
 
 ```json
@@ -395,7 +395,7 @@ When the server closes: Reviewdesk stops accepting connections and cuts open con
 3. Additive features have fixed names and are detected with supports(name) on both api.app and ctx.app. A plugin that uses an additive feature must detect it first; Reviewdesk does not guarantee that members not detected are present. Version 1 returns true for: container:dock, document.save, document.open, document.selection, document.isComposing, ui.toast. Placeholders: container:right-pane, container:left-pane, decorations:tree, menus, keybindings, palette.
 4. Experimental features have names starting with "experimental.". A plugin must declare that name in the experimental field of its manifest before it can use it. Experimental features may change in any version without increasing apiVersion.
 5. Reserved names: event types starting with "app.", view and command ids without the plugin's \<name\>. prefix, a plugin named "reviewdesk".
-6. The host checks before passing --plugin with the command reviewdesk --plugin-api, which prints one JSON line { apiVersions, features }. An old reviewdesk without this command exits non-zero, and the host treats it as not supporting plugins. --help lists --plugin with a warning: plugins run with the full privileges of reviewdesk.
+6. The host checks before passing --plugin with the command rdk --plugin-api, which prints one JSON line { apiVersions, features }. An old reviewdesk without this command exits non-zero, and the host treats it as not supporting plugins. --help lists --plugin with a warning: plugins run with the full privileges of reviewdesk.
 
 ## 13. Security
 
@@ -479,7 +479,7 @@ Remaining risk: a document can still use ordinary HTML and style= within its fra
 
 1. The dock runs reviewdesk with a REVIEWDESK_TOKEN fixed for the whole session (already in the code), so rerunning reviewdesk does not make the page lose access and does not make the dock lose contact with the page.
 2. The plugin lives in the dock mod, in the directory reviewdesk-plugin/ containing reviewdesk-plugin.json, server.js, client.js. The dock finds the mod directory through the engine's $.plugin.root.
-3. Before spawning reviewdesk, the dock runs reviewdesk --plugin-api. If apiVersion 1 is in the result, it passes --plugin \<directory\> --plugin-opt claude.status=\<status file path\>. If not, it runs as it does today, with only the send button in the CLI, and the MDV tab notes that this reviewdesk does not have plugins yet.
+3. Before spawning reviewdesk, the dock runs rdk --plugin-api. If apiVersion 1 is in the result, it passes --plugin \<directory\> --plugin-opt claude.status=\<status file path\>. If not, it runs as it does today, with only the send button in the CLI, and the MDV tab notes that this reviewdesk does not have plugins yet.
 4. Reviewdesk stops before printing the link, with a stderr line starting with "plugin claude: ": the dock reruns reviewdesk without --plugin, on the same port, and shows the reason in the MDV tab. The user loses the buttons on the web but not Reviewdesk. Reloading reviewdesk in the MDV tab rechecks --plugin-api and retries the plugin.
 
 ### Session states and the source of each state
@@ -595,7 +595,7 @@ Build order for version 1; all three steps already have code and tests:
    - host.notify prints exactly one line when data contains newline characters;
    - retained events are replayed to new connections;
    - serving plugin files does not leave the plugin directory; script-src has /plugin/ and does not have 'self';
-   - reviewdesk --plugin-api prints the correct JSON.
+   - rdk --plugin-api prints the correct JSON.
 4. Browser tests (Playwright):
    - no plugins means no dock; tabs appear from the manifest before the client finishes loading;
    - lazy resolve and resolveEarly; the page-side edge case table;

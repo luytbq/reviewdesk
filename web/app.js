@@ -3527,7 +3527,7 @@ let offline = false;
 const shellArg = (text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`);
 
 function offlineCommand() {
-  const args = ['reviewdesk'];
+  const args = ['rdk'];
   if (state.root) args.push(shellArg(state.root));
   args.push('--port', location.port || (location.protocol === 'https:' ? '443' : '80'));
   const mount = new URL(BASE).pathname.replace(/\/$/, '');

@@ -19,7 +19,7 @@ const stdoutWrite = process.stdout.write.bind(process.stdout);
 const say = (line = '') => stdoutWrite(`${line}\n`);
 
 const USAGE = `
-  reviewdesk [directory] [options]
+  rdk [directory] [options]
 
   Browse the markdown files under a directory in your browser.
 

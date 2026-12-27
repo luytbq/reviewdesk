@@ -4,7 +4,7 @@
   "description": "Review and comment on the text files in a directory, in your browser, and hand the comments to Claude or the author.",
   "type": "module",
   "bin": {
-    "reviewdesk": "bin/reviewdesk.js"
+    "rdk": "bin/reviewdesk.js"
   },
   "engines": {
     "node": ">=20"
@@ -29,7 +29,7 @@
     "test:e2e": "playwright test",
     "vendor:mermaid": "node scripts/vendor-mermaid.mjs",
     "demo": "node scripts/record-demo.mjs",
-    "dev:link": "npm link && echo \"reviewdesk now runs $(npm prefix -g)/bin/reviewdesk --> $PWD/bin/reviewdesk.js\"",
+    "dev:link": "npm link && echo \"rdk now runs $(npm prefix -g)/bin/rdk --> $PWD/bin/reviewdesk.js\"",
     "dev:unlink": "npm uninstall -g reviewdesk"
   },
   "keywords": [

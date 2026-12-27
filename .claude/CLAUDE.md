@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Reviewdesk is a zero-build CLI that serves the text files under a directory to a browser so one person can read them, comment on exact passages, hand the comments to Claude or the author, and follow each comment until it is closed. It grew out of markdown-explorer (the mdv command), which stays published on npm at 0.1.17 and is deprecated; the code here started as a copy of its history. Reviewdesk is published to npm, so it must run on Linux, macOS and Windows, on Node 20 through 24.
+Reviewdesk is a zero-build CLI that serves the text files under a directory to a browser so one person can read them, comment on exact passages, hand the comments to Claude or the author, and follow each comment until it is closed. It grew out of markdown-explorer (the mdv command), which stays published on npm at 0.1.17 and is deprecated; the code here started as a copy of its history. The npm package is reviewdesk and the one command it installs is rdk. Being published, it must run on Linux, macOS and Windows, on Node 20 through 24.
 
 Two dependencies only: markdown-it and highlight.js. There is no bundler, no transpiler, and no framework. Everything under web/ is served to the browser exactly as it sits on disk.
 
@@ -36,7 +36,7 @@ npx playwright test -g "prunes empty branches"  # one browser test by name
 npx playwright install chromium                 # first time only
 
 node bin/reviewdesk.js <dir> --no-open --port 4321     # run it against a directory
-npm run dev:link                                # global reviewdesk runs this checkout, anywhere
+npm run dev:link                                # global rdk runs this checkout, anywhere
 npm run dev:unlink                              # remove the global link
 
 npm run vendor:mermaid            # refresh web/vendor/mermaid.min.js to latest
