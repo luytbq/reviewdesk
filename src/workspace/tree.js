@@ -3,7 +3,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { isContained } from './paths.js';
-import { MARKDOWN_RE } from '../documents/markdown.js';
 
 export const IGNORED_DIRS = new Set([
   'node_modules',
@@ -80,11 +79,13 @@ async function walk(root, absDir, relDir, depth, state) {
       if (children.length > 0) {
         dirs.push({ name: entry.name, path: rel, type: 'dir', children });
       }
-    } else if (isFile && MARKDOWN_RE.test(entry.name)) {
+    } else if (isFile) {
+      const type = state.fileTypes.match(entry.name);
+      if (!type) continue;
       state.fileCount++;
       const node = { name: entry.name, path: rel, type: 'file' };
       files.push(node);
-      state.pending.push({ node, abs });
+      if (type.inlineComments) state.pending.push({ node, abs });
     }
   }
 
@@ -155,14 +156,17 @@ async function annotateComments(pending) {
 }
 
 /**
- * Markdown-only view of the tree. Directories whose whole subtree holds no
- * markdown are pruned, so the explorer never shows a branch that leads nowhere.
+ * The tree of files some plugin opens. Directories whose whole subtree holds
+ * none are pruned, so the explorer never shows a branch that leads nowhere.
+ *
+ * @param {{ match(rel: string): { inlineComments: boolean } | null }} fileTypes
  */
-export async function buildTree(root, { maxDepth = MAX_DEPTH, maxFiles = MAX_FILES } = {}) {
+export async function buildTree(root, fileTypes, { maxDepth = MAX_DEPTH, maxFiles = MAX_FILES } = {}) {
   const state = {
     fileCount: 0,
     truncated: false,
     visited: new Set([root]),
+    fileTypes,
     maxDepth,
     maxFiles,
     pending: [],
@@ -180,18 +184,30 @@ export async function buildTree(root, { maxDepth = MAX_DEPTH, maxFiles = MAX_FIL
   };
 }
 
+function addCounts(node, counts) {
+  for (const child of node.children) {
+    if (child.type === 'dir') addCounts(child, counts);
+    else if (counts.get(child.path) > 0) child.comments = (child.comments ?? 0) + counts.get(child.path);
+  }
+}
+
 let cache = null;
 
-/** Cached for a second, with an ETag so the client's 10s poll costs a 304. */
-export async function getTree(root) {
+/**
+ * storedCounts gives path to number of comments kept outside the documents.
+ *
+ * Cached for a second, with an ETag so the client's 10s poll costs a 304.
+ */
+export async function getTree(root, fileTypes, storedCounts = async () => new Map()) {
   const now = Date.now();
-  if (cache && cache.root === root && now - cache.at < CACHE_MS) return cache.value;
+  if (cache && cache.root === root && cache.fileTypes === fileTypes && now - cache.at < CACHE_MS) return cache.value;
 
-  const tree = await buildTree(root);
+  const tree = await buildTree(root, fileTypes);
+  addCounts(tree, await storedCounts());
   const json = JSON.stringify(tree);
   const etag = `"${createHash('sha1').update(json).digest('base64url').slice(0, 16)}"`;
 
-  cache = { root, at: now, value: { tree, json, etag } };
+  cache = { root, fileTypes, at: now, value: { tree, json, etag } };
   return cache.value;
 }
 

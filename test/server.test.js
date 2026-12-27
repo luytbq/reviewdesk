@@ -7,7 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { resolveRoot } from '../src/workspace/paths.js';
-import { createApp, listen, normalizePrefix } from '../src/server/server.js';
+import { loadPlugins } from '../src/plugins/loader.js';
+import { APP_VERSION, createApp, listen, normalizePrefix } from '../src/server/server.js';
 import { clearTreeCache } from '../src/workspace/tree.js';
 
 /**
@@ -42,7 +43,8 @@ async function fixture() {
 
 async function start(root, opts = {}) {
   clearTreeCache();
-  const server = createApp({ root, ...opts });
+  const plugins = await loadPlugins([], { root, mount: normalizePrefix(opts.prefix), appVersion: APP_VERSION });
+  const server = createApp({ root, plugins, ...opts });
   const address = await listen(server, { port: 0, host: '127.0.0.1' });
   // Carries the mount point, so a test reaches `${base}/api/tree` either way.
   const base = `http://127.0.0.1:${address.port}${normalizePrefix(opts.prefix)}`;

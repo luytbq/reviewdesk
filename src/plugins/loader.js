@@ -2,8 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { FileTypeRegistry, MAX_DOCUMENT_BYTES } from '../documents/registry.js';
 import { isContained, safeResolve } from '../workspace/paths.js';
 
 /**
@@ -41,7 +42,11 @@ const MODULE_EXT = new Set(['.js', '.mjs']);
 const KNOWN_KEYS = new Set([
   'name', 'displayName', 'version', 'apiVersion', 'reviewdesk', 'server', 'client', 'exposure', 'experimental', 'contributes',
 ]);
-const KNOWN_CONTRIBUTES = new Set(['views', 'commands']);
+const KNOWN_CONTRIBUTES = new Set(['views', 'commands', 'fileTypes']);
+const EXTENSION_RE = /^(\.[a-z0-9_-]+)+$/;
+
+/** The plugins that come with the package. */
+const SHIPPED_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'plugins');
 
 export const ROUTE_BODY_LIMIT = 64 * 1024;
 const ACTIVATE_MS = 10_000;
@@ -177,6 +182,33 @@ export function validateManifest(raw, { appVersion, warn = () => {} }) {
     if (typeof command.title !== 'string' || command.title.trim() === '') fail(`command ${command.id}: title is required`);
     commands.push({ id: command.id, title: command.title });
   }
+  const fileTypes = [];
+  for (const type of contributes.fileTypes ?? []) {
+    if (!isPlainObject(type)) fail('every file type must be an object');
+    ownId(type.id, 'file type');
+    if (typeof type.title !== 'string' || type.title.trim() === '') fail(`file type ${type.id}: title is required`);
+    const { extensions = [], names = [] } = type;
+    if (!Array.isArray(extensions) || extensions.some((e) => typeof e !== 'string' || !EXTENSION_RE.test(e))) {
+      fail(`file type ${type.id}: extensions must be a list of lower case extensions such as ".csv"`);
+    }
+    if (!Array.isArray(names) || names.some((n) => typeof n !== 'string' || !/^[^/\\*]+$/.test(n))) {
+      fail(`file type ${type.id}: names must be a list of file names`);
+    }
+    if (extensions.length + names.length === 0) fail(`file type ${type.id}: needs an extension or a name`);
+    const maxBytes = type.maxBytes ?? MAX_DOCUMENT_BYTES;
+    if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_DOCUMENT_BYTES) {
+      fail(`file type ${type.id}: maxBytes must be 1 to ${MAX_DOCUMENT_BYTES}`);
+    }
+    fileTypes.push({
+      id: type.id,
+      title: type.title,
+      extensions,
+      names,
+      editable: type.editable === true,
+      inlineComments: type.inlineComments === true,
+      maxBytes,
+    });
+  }
 
   return {
     name,
@@ -188,7 +220,7 @@ export function validateManifest(raw, { appVersion, warn = () => {} }) {
     client: raw.client ?? null,
     exposure,
     experimental,
-    contributes: { views, commands },
+    contributes: { views, commands, fileTypes },
   };
 }
 
@@ -324,7 +356,11 @@ const disposable = (fn) => {
 };
 
 export class PluginHost {
+  /** The plugins the user asked for. */
   plugins = [];
+  /** The file type plugins that come with the package, loaded on every start. */
+  shipped = [];
+  fileTypes = new FileTypeRegistry();
   hub = new EventHub();
   /** The --plugin and --plugin-opt flags, so the offline screen can print the whole command. */
   args = [];
@@ -336,7 +372,7 @@ export class PluginHost {
       displayName: p.manifest.displayName,
       version: p.manifest.version,
       apiVersion: p.manifest.apiVersion,
-      contributes: p.manifest.contributes,
+      contributes: { views: p.manifest.contributes.views, commands: p.manifest.contributes.commands },
       client: p.manifest.client ? `plugin/${p.manifest.name}/${toUrlPath(p.manifest.client)}` : null,
     }));
   }
@@ -358,7 +394,7 @@ export class PluginHost {
   }
 
   async deactivate() {
-    for (const plugin of [...this.plugins].reverse()) {
+    for (const plugin of [...this.shipped, ...this.plugins].reverse()) {
       try {
         if (typeof plugin.module?.deactivate === 'function') {
           await withTimeout(Promise.resolve(plugin.module.deactivate()), DEACTIVATE_MS, 'deactivate took longer than 3 seconds');
@@ -381,11 +417,30 @@ export class PluginHost {
 
 const toUrlPath = (rel) => rel.replace(/^\.\//, '').split(/[\\/]/).map(encodeURIComponent).join('/');
 
+/** Folders of the shipped plugins that declare a file type, in name order. */
+async function shippedFileTypeDirs() {
+  const dirs = [];
+  for (const entry of (await fsp.readdir(SHIPPED_DIR, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(SHIPPED_DIR, entry.name);
+    let raw;
+    try {
+      raw = JSON.parse(await fsp.readFile(path.join(dir, MANIFEST), 'utf8'));
+    } catch (err) {
+      if (err.code === 'ENOENT') continue;
+      throw new PluginLoadError(entry.name, `cannot read ${MANIFEST}: ${err.message}`);
+    }
+    if (raw.contributes?.fileTypes) dirs.push(dir);
+  }
+  return dirs;
+}
+
 /**
- * Load every --plugin in order, refusing the whole start on the first problem:
- * a host relies on its plugin, and an reviewdesk that silently ran without it would
- * look fine and do nothing. Activation runs before the server listens, so no
- * page ever sees a plugin half started.
+ * Load the shipped file type plugins, then every --plugin in order, refusing
+ * the whole start on the first problem: a host relies on its plugin, and a
+ * reviewdesk that silently ran without it would look fine and do nothing.
+ * Activation runs before the server listens, so no page ever sees a plugin half
+ * started.
  *
  * specs: [{ dir, options }]. options maps plugin name to { key: value }.
  */
@@ -407,7 +462,8 @@ export async function loadPlugins(specs, {
   const loopback = LOOPBACK.has(host) && allowHosts.length === 0;
   const hasPassword = password !== null && password !== undefined;
 
-  for (const { dir } of specs) {
+  const shippedSpecs = (await shippedFileTypeDirs()).map((dir) => ({ dir, shipped: true }));
+  for (const { dir, shipped = false } of [...shippedSpecs, ...specs.map(({ dir }) => ({ dir }))]) {
     let realDir;
     try {
       realDir = await fsp.realpath(path.resolve(dir));
@@ -417,7 +473,9 @@ export async function loadPlugins(specs, {
     const label = path.basename(realDir);
     // Either way round: a plugin folder holding the served directory would
     // serve the documents' own .js files from /plugin/, which script-src trusts.
-    if (isContained(path, root, realDir) || isContained(path, realDir, root)) {
+    // A shipped file type plugin has nothing served from its folder, and
+    // reviewdesk must still open its own repo.
+    if (!shipped && (isContained(path, root, realDir) || isContained(path, realDir, root))) {
       throw new PluginLoadError(label, 'the plugin folder and the directory reviewdesk serves must not contain each other');
     }
 
@@ -439,16 +497,21 @@ export async function loadPlugins(specs, {
     const fail = (message) => {
       throw new PluginLoadError(name, message);
     };
+    if (pluginHost.shipped.some((p) => p.manifest.name === name)) fail('this name belongs to a plugin shipped with reviewdesk');
     if (pluginHost.plugins.some((p) => p.manifest.name === name)) fail('two --plugin folders share this name');
+    if (!shipped && manifest.contributes.fileTypes.length > 0) {
+      warn('file types are only supported in plugins shipped with reviewdesk, they are ignored');
+      manifest.contributes.fileTypes = [];
+    }
 
-    if (checkPermissions) {
+    if (checkPermissions && !shipped) {
       try {
         await checkPluginFiles(realDir);
       } catch (err) {
         fail(err.message);
       }
     }
-    if (manifest.exposure === 'local' && !loopback) {
+    if (!shipped && manifest.exposure === 'local' && !loopback) {
       fail('exposure is local: reviewdesk must bind 127.0.0.1, ::1 or localhost, without --allow-host');
     }
     if (manifest.exposure === 'network' && !loopback && !hasPassword) fail('exposure is network: start reviewdesk with --password');
@@ -528,6 +591,17 @@ export async function loadPlugins(specs, {
         },
       }),
       files: Object.freeze({ resolve: (rel) => safeResolve(root, rel) }),
+      ...(shipped && {
+        fileTypes: Object.freeze({
+          registerRenderer(id, render) {
+            if (!manifest.contributes.fileTypes.some((t) => t.id === id)) throw new Error(`file type ${id} is not in the manifest`);
+            if (typeof render !== 'function') throw new Error('a renderer must be a function');
+            pluginHost.fileTypes.setRenderer(id, render);
+            return disposable(() => pluginHost.fileTypes.removeRenderer(id));
+          },
+          claims: (rel) => pluginHost.fileTypes.match(rel) !== null,
+        }),
+      }),
       log: Object.freeze(plugin.log),
     });
 
@@ -545,7 +619,11 @@ export async function loadPlugins(specs, {
         fail(`activate failed: ${err?.message ?? err}`);
       }
     }
-    pluginHost.plugins.push(plugin);
+    for (const type of manifest.contributes.fileTypes) {
+      if (!pluginHost.fileTypes.hasRenderer(type.id)) fail(`file type ${type.id} has no renderer`);
+      pluginHost.fileTypes.add(type);
+    }
+    (shipped ? pluginHost.shipped : pluginHost.plugins).push(plugin);
   }
 
   const known = new Set(pluginHost.plugins.map((p) => p.manifest.name));

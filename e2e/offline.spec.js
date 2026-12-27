@@ -2,7 +2,8 @@ import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 
 import { launch } from './helpers.js';
-import { createApp, listen } from '../src/server/server.js';
+import { loadPlugins } from '../src/plugins/loader.js';
+import { APP_VERSION, createApp, listen } from '../src/server/server.js';
 
 let root;
 let server;
@@ -26,7 +27,7 @@ async function kill() {
 }
 
 async function revive() {
-  server = createApp({ root });
+  server = createApp({ root, plugins: await loadPlugins([], { root, appVersion: APP_VERSION }) });
   await listen(server, { port, host: '127.0.0.1' });
 }
 

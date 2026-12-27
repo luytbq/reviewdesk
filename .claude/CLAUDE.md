@@ -52,24 +52,27 @@ The code is split by the stage of the review loop it serves (docs/adr/code-layou
 | bin/reviewdesk.js | flags, port, browser launch, the stdout channel to the host |
 | src/server/ | routing, write locks, token and password auth, CSP and headers, the update check |
 | src/workspace/ | the served root: path guard, tree, watcher, atomic write and version, search |
-| src/documents/ | document types; today only markdown rendering |
-| src/comments/ | the comment store (docs/adr/comments.md), not built yet |
+| src/documents/ | the file type registry: which plugin opens which file |
+| src/comments/ | the comment store: the only writer of .reviewdesk/comments.md |
 | src/plugins/ | plugin loading, manifest, the api a plugin's server half gets |
-| src/shared/ | DOM-free modules served to the page as well, not built yet |
+| src/shared/ | DOM-free modules: the comment file parser. Not served to the page yet |
 | web/ | the page: app.js, the dock and plugin ctx, styles, vendored mermaid |
+| plugins/markdown/, plugins/csv/ | the shipped file type plugins, loaded on every start |
 | plugins/claude/ | the Claude plugin the dock mod loads |
 
 Imports go one way: server may use workspace, documents, comments and plugins; comments uses only workspace; nothing imports server.
 
 ## Architecture
 
-A request walks bin/reviewdesk.js (flags, port, browser launch) into src/server/server.js, which takes off the --prefix mount point if there is one, turns away a request without a session when --password is set (auth.js), and then routes to exactly one of: tree.js for the file tree, documents/markdown.js for a document, write.js for the source of a document and for saving it, watcher.js for the live-reload event stream, or a raw file. Everything that takes a path from the network passes through paths.js first.
+A request walks bin/reviewdesk.js (flags, port, browser launch) into src/server/server.js, which takes off the --prefix mount point if there is one, turns away a request without a session when --password is set (auth.js), and then routes to exactly one of: tree.js for the file tree, the renderer of the file type plugin that claims a document, write.js for the source of a document and for saving it, watcher.js for the live-reload event stream, or a raw file. Everything that takes a path from the network passes through paths.js first.
 
 The browser side is an ESM module, web/app.js, that fetches JSON and drives three panes, plus web/comments.js, the DOM-free half of review comments, and web/plugins.js, the dock and the ctx object plugins get.
 
+File types come from plugins (docs/adr/document-types.md). The loader finds every folder under plugins/ whose manifest declares fileTypes and loads it before any --plugin; host.fileTypes is the registry that the tree, search and every document route ask. Nothing in src tests an extension. createApp without a PluginHost opens no file at all, so a test that needs documents passes plugins: await loadPlugins([], ...). host.plugins holds only what --plugin asked for, host.shipped the file type plugins.
+
 Plugins (docs/plugin-design.md) load in src/plugins/loader.js before the server listens: manifest, file permissions, activate. A plugin's routes sit under /api/plugin/<name>/, its POSTs wear the write locks (read-only unless the route says writes: false, then Origin, content type, a 64 KiB body), its files are served from /plugin/<name>/ and script-src names /plugin/ only when a plugin is loaded, and its events ride the one /api/events stream as event: plugin frames. The server never renders a page: it serves web/index.html, and under --password web/login.html, both byte for byte.
 
-Reading is GET. The writes are: PUT /api/file saves, POST /api/file creates an empty document, DELETE /api/file removes one, POST /api/folder creates a directory, POST /api/duplicate copies a document within its directory, POST /api/rename renames one within its directory, POST /api/move carries one into another directory. They all share the same locks, in the same order (read-only, Origin, content type, then the path), and nothing else in the program writes. POST /api/login and /api/logout are the two POSTs that are not writes: they touch sessions, never the disk, and stand outside the Origin lock for a reason given in the rd-password-sessions skill. POST /api/shutdown touches no file either, but it wears every lock a write does, --read-only included, because one cross-site fetch could otherwise end the reader's server; createApp only offers it when its caller passes onShutdown, since the process is the cli's, not the app's.
+Reading is GET. The writes are: PUT /api/file saves, POST /api/file creates an empty document, DELETE /api/file removes one, POST /api/folder creates a directory, POST /api/duplicate copies a document within its directory, POST /api/rename renames one within its directory, POST /api/move carries one into another directory. The comment store has its own three: POST /api/comments, PUT and DELETE /api/comments/<id>. They all share the same locks, in the same order (read-only, Origin, content type, then the path), and nothing else in the program writes. POST /api/login and /api/logout are the two POSTs that are not writes: they touch sessions, never the disk, and stand outside the Origin lock for a reason given in the rd-password-sessions skill. POST /api/shutdown touches no file either, but it wears every lock a write does, --read-only included, because one cross-site fetch could otherwise end the reader's server; createApp only offers it when its caller passes onShutdown, since the process is the cli's, not the app's.
 
 ## Invariants that span files
 
@@ -113,13 +116,13 @@ Server-side tests are node:test with no dependencies and run on all three operat
 
 ### CLI flags
 
-With a plugin loaded, stdout is a channel to the program that started reviewdesk: the lines reviewdesk prints and the reviewdesk-plugin: lines of host.notify. bin/reviewdesk.js keeps its own reference to stdout's write and sends console.log, info and debug to stderr before any plugin code runs, so a plugin's stray log cannot forge a host line. Print through say(), never console.log, in bin/reviewdesk.js.
+Stdout is a channel to the program that started reviewdesk: the lines reviewdesk prints and the reviewdesk-plugin: lines of host.notify. bin/reviewdesk.js keeps its own reference to stdout's write and sends console.log, info and debug to stderr before any plugin code runs, so a plugin's stray log cannot forge a host line. Print through say(), never console.log, in bin/reviewdesk.js.
 
 node:util parseArgs has no --no-<flag> support. --no-open is declared as its own boolean option; declaring open and hoping does not work, it throws at startup.
 
 ### Security defaults
 
-The server binds loopback and rejects any Host header that is not a loopback name, which is what actually stops DNS rebinding from a page the user visits. /files serves images only. Both open up behind --serve-all and --allow-host. Rendered HTML is deliberately not sanitised: the Content-Security-Policy on index.html and login.html (pageCsp in server.js) is what keeps a document's scripts from running, documents/markdown.js defuses the three tags that act on the whole page and any tag carrying a top-layer attribute (defusePageTags: style, meta, link, popover, popovertarget, interestfor, command, commandfor), #doc has contain: paint so a document's fixed element cannot cover reviewdesk's buttons, walkProse leaves hidden text out of quotes (isConcealed), and /files responses carry a sandbox policy (assetHeaders). The threat model is documented in README.md.
+The server binds loopback and rejects any Host header that is not a loopback name, which is what actually stops DNS rebinding from a page the user visits. /files serves images only. Both open up behind --serve-all and --allow-host. Rendered HTML is deliberately not sanitised: the Content-Security-Policy on index.html and login.html (pageCsp in server.js) is what keeps a document's scripts from running, plugins/markdown/markdown.js defuses the three tags that act on the whole page and any tag carrying a top-layer attribute (defusePageTags: style, meta, link, popover, popovertarget, interestfor, command, commandfor), #doc has contain: paint so a document's fixed element cannot cover reviewdesk's buttons, walkProse leaves hidden text out of quotes (isConcealed), and /files responses carry a sandbox policy (assetHeaders). The threat model is documented in README.md.
 
 ### An inline script on a page needs no policy change, a new kind of script does
 
@@ -141,4 +144,4 @@ When you add a test for a fix, remove the fix and confirm the test goes red. Thr
 
 The corollary: when a browser test is flaky, find the race before relaxing the assertion. e2e/helpers.js has a spySettled helper for exactly one such race, where a reload can beat scrollspy's next animation frame.
 
-The browser specs are split by feature (explorer, document, scroll-memory, drawers, editor, copy, comments, fs-ops, pins, prefix, mobile, csp), each launching its own server against its own temp root via launch() in e2e/helpers.js. That file is a module, not a spec, and it lives in e2e/ so node's test discovery never sees it. The isolation is the point: a top-level test.afterEach applies to every test in its file, so cleanup hooks stay scoped to the feature whose files they delete, and the calibrated README fixture (see the comment above it in helpers.js) is shared by reference instead of by copy.
+The browser specs are split by feature (explorer, document, scroll-memory, drawers, editor, copy, comments, csv, fs-ops, pins, prefix, mobile, csp), each launching its own server against its own temp root via launch() in e2e/helpers.js. That file is a module, not a spec, and it lives in e2e/ so node's test discovery never sees it. The isolation is the point: a top-level test.afterEach applies to every test in its file, so cleanup hooks stay scoped to the feature whose files they delete, and the calibrated README fixture (see the comment above it in helpers.js) is shared by reference instead of by copy.

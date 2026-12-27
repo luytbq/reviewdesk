@@ -1,26 +1,105 @@
 # Document types
 
-## The core has a document type registry
+## Every file type comes from a plugin
 
 Status: Accepted
 
-Each document type declares four things: which files it takes (by an allow list of extensions and file names, never "everything except"), how it renders, how a selection is anchored, and its size limit. The built-in types register through this same interface, and lens plugins will use it later (plugins.md).
+The core has no built-in knowledge of any file type, markdown included. A file type exists only because an enabled plugin declares it, through the file type contribution (plugins.md). A file no enabled plugin claims is not in the Explorer, not searched, and cannot be opened or written through a document route.
 
-Why: markdown-explorer is bound to markdown at every layer (the server refuses other files, the tree drops branches without markdown, search scans only markdown). In work with Claude, most files that need review besides markdown are code, configuration, logs and diffs.
+The declaration is static, in the manifest, so the core knows every type before any plugin code runs:
 
-## The first stable release supports markdown, code and text, diffs, images and PDF
+```json
+"contributes": {
+  "fileTypes": [
+    { "id": "csv.table", "title": "Table", "extensions": [".csv"], "names": [], "editable": true, "maxBytes": 5242880 }
+  ]
+}
+```
+
+1. extensions and names: an allow list, never a wildcard or "everything except".
+2. title: the name of this view in the view switcher, for a file that several types claim.
+3. editable: whether the file may be edited. Without it the file is read-only, and the core refuses to save it.
+4. maxBytes: the size limit, never above the core's 5 MB, which is the default.
+5. inlineComments: the format can hold a comment as an HTML comment line. Every other type keeps its comments in the comment file (comments.md). Only markdown sets it, and it goes away when markdown moves to the comment file too.
+
+The registry in src/documents merges the declarations of every enabled plugin. The tree, search, the document routes and links between documents all ask the registry, and nothing else tests an extension.
+
+Why: markdown-explorer is bound to markdown at every layer (the server refuses other files, the tree drops branches without markdown, search scans only markdown). One plugin per file type puts everything about a type in one place, and the shipped types go through the same interface an outside plugin uses, so that interface is exercised from the first day.
+
+Consequences:
+1. Supporting a new file type means adding a plugin, with no change to the core.
+2. With no file type plugin enabled, the Explorer is empty. The types users expect are shipped and enabled by default (plugins.md).
+
+## A file type plugin declares and renders; the core does the file work
 
 Status: Accepted
 
-1. Markdown (.md, .markdown): rendering, mermaid, outline, editing, search, comments on the rendered text.
-2. Code and text, by extension .java, .go, .js, .ts, .py, .sh, .sql, .json, .yaml, .yml, .xml, .properties, .toml, .ini, .html, .css, .mmd, .csv, .txt, .log and by name Dockerfile, Makefile: highlighting with highlight.js, line numbers, comments on a line range, editing, search. No outline yet.
-3. Diffs (.diff, .patch): shown by file and hunk, comments per line, read-only.
-4. Images and PDF: viewing, with a remark on the whole file only.
-5. Every type: a 5 MB limit; unknown binary files are hidden from the tree.
+| Job | File type plugin | Core |
+|---|---|---|
+| Explorer | Declares extensions and names | Walks the directory once, applies the registry and the secret block list, builds the tree |
+| Search | Nothing | Searches the text of every claimed file, skipping binary content |
+| Display | Turns the content into a view, and returns the title and the outline if it has one | Checks the path, reads the file, provides the pane, tabs, outline list and scroll memory |
+| Editing | Declares editable, and may bring its own editor, which returns the new text | Provides the default text editor, saves, handles version conflicts, creates, renames, moves and deletes |
+| Comments | Turns a selection into a quote and a location, and finds a quote in its view | Stores comments, picks the occurrence when there are several, tracks the lifecycle (comments.md) |
+| Live reload | Renders again when given new content | Watches files, computes versions |
+
+A file type plugin never walks the directory and never reads or writes a file itself. A type that cannot locate a selection takes remarks on the whole file only.
+
+Why: the path guard, the secret block list, the write locks and the version check each live in one place. If each plugin listed and wrote files itself, each would have to repeat them, and one mistake would open a hole. Several plugins walking the directory would also repeat the same work and let the tree, search and watcher disagree.
+
+Security: where a view runs and what it may reach; see security.md, Plugins.
+
+## A shipped file type plugin renders on the server
+
+Status: Accepted
+
+The server half registers one renderer per declared type, or the plugin does not load:
+
+```js
+export function activate(api) {
+  api.subscriptions.push(
+    api.fileTypes.registerRenderer('csv.table', ({ path, text }) => ({ html, title, headings, hasMermaid })),
+  );
+}
+```
+
+1. html goes into the document pane as it is, so the renderer escapes whatever must not become markup.
+2. Every block carries data-line and data-line-end, zero-based and end-exclusive source lines. Search hits and the jump into the editor work from them.
+3. api.fileTypes.claims(path) says whether some plugin opens a file, so a link to it can stay in the app.
+
+An outside plugin does not get api.fileTypes, and its fileTypes are ignored with a warning, until the sandboxed iframe (security.md, Plugins) is built.
+
+Why: markdown-it and highlight.js run on the server, and html with source lines on it lets the core handle scrolling and selection for every type alike.
+
+## When several types claim a file, one is the default and the user can switch
+
+Status: Proposed
+
+The core picks the view in this order:
+
+1. The view the user last chose for that extension or name.
+2. A type from an outside plugin, in the order of the plugin file.
+3. A type from a shipped plugin, the text plugin last.
+
+The document pane shows a view switcher when more than one type claims the file. When a view fails, the pane says so and offers the next one.
+
+Why: someone who installs an outside plugin for a type wants its view, and the text view is what always works for a text file.
+
+## The first stable release ships plugins for markdown, CSV, code and text, diffs, images and PDF
+
+Status: Accepted
+
+1. markdown (.md, .markdown): rendering, mermaid, outline, editing, comments on the rendered text.
+2. csv (.csv): a table with the first row as header and the source line of each row, editing as text, comments on cells and rows. The delimiter (comma, semicolon, tab or pipe) is detected from the first row. Past 100,000 cells the table is cut, with a note.
+3. text, by extension .java, .go, .js, .ts, .py, .sh, .sql, .json, .yaml, .yml, .xml, .properties, .toml, .ini, .html, .css, .mmd, .txt, .log and by name Dockerfile, Makefile: highlighting with highlight.js, line numbers, comments on a line range, editing. No outline yet.
+4. diff (.diff, .patch): shown by file and hunk, comments per line, read-only.
+5. media (images and PDF): viewing, with a remark on the whole file only.
 
 Why: these are the files Claude produces most, and they need nothing beyond the two dependencies already in use.
 
-Consequences: a diff between two git revisions, CSV as a table, docx, xlsx and drawio come later, through lens plugins.
+markdown and csv are built; text, diff and media are not yet.
+
+Consequences: docx, xlsx and drawio come later, each as its own file type plugin. A diff between two git revisions comes later through a source plugin.
 
 Security: secret files are blocked, HTML and SVG are shown only as source; see security.md, Document types.
 

@@ -7,6 +7,10 @@ import path from 'node:path';
 import { searchContents, fold } from '../src/workspace/search.js';
 import { clearTreeCache } from '../src/workspace/tree.js';
 import { resolveRoot } from '../src/workspace/paths.js';
+import { loadPlugins } from '../src/plugins/loader.js';
+import { APP_VERSION } from '../src/server/server.js';
+
+const { fileTypes } = await loadPlugins([], { root: os.tmpdir(), appVersion: APP_VERSION });
 
 async function fixture(files) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-search-'));
@@ -22,7 +26,7 @@ async function fixture(files) {
 // enough on its own if a root were reused; clearing keeps every case independent.
 async function search(root, query) {
   clearTreeCache();
-  return searchContents(root, query);
+  return searchContents(root, query, fileTypes);
 }
 
 test('finds a term in file contents with 1-based line numbers', async (t) => {
@@ -75,7 +79,7 @@ test('only the files the tree shows are searched', async (t) => {
     'keep.md': 'find the needle here\n',
     'node_modules/pkg/dep.md': 'needle in a dependency\n',
     '.hidden/secret.md': 'needle in a dotfile dir\n',
-    'notes.txt': 'needle in a non-markdown file\n',
+    'notes.txt': 'needle in a file no plugin opens\n',
   });
   t.after(() => fs.rm(root, { recursive: true, force: true }));
 

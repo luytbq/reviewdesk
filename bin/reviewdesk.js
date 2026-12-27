@@ -21,7 +21,7 @@ const say = (line = '') => stdoutWrite(`${line}\n`);
 const USAGE = `
   rdk [directory] [options]
 
-  Browse the markdown files under a directory in your browser.
+  Read and review the markdown and CSV files under a directory in your browser.
 
   Options
     --port <n>        port to listen on (default 4321; only the default falls back if taken)
@@ -180,35 +180,35 @@ async function main() {
     process.exit(1);
   }
 
-  let plugins = null;
-  if (values.plugin.length > 0) {
-    console.log = console.info = console.debug = (...args) => console.error(...args);
-    try {
-      plugins = await loadPlugins(
-        values.plugin.map((dir) => ({ dir })),
-        {
-          root,
-          appVersion: APP_VERSION,
-          host,
-          allowHosts: values['allow-host'],
-          password: values.password ?? null,
-          readOnly: values['read-only'],
-          mount: prefix,
-          options: pluginOptions,
-        },
-      );
-    } catch (err) {
-      console.error(err instanceof PluginLoadError ? err.message : `plugin: ${err?.message ?? err}`);
-      process.exit(2);
-    }
-    plugins.args = [
-      ...values.plugin.flatMap((dir) => ['--plugin', dir]),
-      ...values['plugin-opt'].flatMap((opt) => ['--plugin-opt', opt]),
-    ];
-  } else if (values['plugin-opt'].length > 0) {
+  if (values.plugin.length === 0 && values['plugin-opt'].length > 0) {
     console.error('--plugin-opt without --plugin');
     process.exit(2);
   }
+
+  console.log = console.info = console.debug = (...args) => console.error(...args);
+  let plugins;
+  try {
+    plugins = await loadPlugins(
+      values.plugin.map((dir) => ({ dir })),
+      {
+        root,
+        appVersion: APP_VERSION,
+        host,
+        allowHosts: values['allow-host'],
+        password: values.password ?? null,
+        readOnly: values['read-only'],
+        mount: prefix,
+        options: pluginOptions,
+      },
+    );
+  } catch (err) {
+    console.error(err instanceof PluginLoadError ? err.message : `plugin: ${err?.message ?? err}`);
+    process.exit(2);
+  }
+  plugins.args = [
+    ...values.plugin.flatMap((dir) => ['--plugin', dir]),
+    ...values['plugin-opt'].flatMap((opt) => ['--plugin-opt', opt]),
+  ];
 
   const updates = updateCheckDisabled() ? null : createUpdateCheck({ name: 'reviewdesk', current: APP_VERSION });
 
@@ -250,7 +250,7 @@ async function main() {
   if (values['no-token'] && values.password === undefined) {
     say('  --no-token: anyone who can reach this port, including other users on this machine, can read and write');
   }
-  for (const p of plugins?.plugins ?? []) say(`  --plugin: ${p.manifest.name} ${p.manifest.version} from ${p.realDir}`);
+  for (const p of plugins.plugins) say(`  --plugin: ${p.manifest.name} ${p.manifest.version} from ${p.realDir}`);
 
   if (!values['no-open']) openBrowser(url);
 
@@ -271,8 +271,8 @@ async function main() {
     stopping = true;
     const closed = new Promise((resolve) => server.close(resolve));
     server.closeAllConnections?.();
-    Promise.all([closed, plugins?.deactivate()]).then(() => process.exit(0));
-    setTimeout(() => process.exit(0), plugins ? 4000 : 1000).unref();
+    Promise.all([closed, plugins.deactivate()]).then(() => process.exit(0));
+    setTimeout(() => process.exit(0), plugins.plugins.length > 0 ? 4000 : 1000).unref();
   }
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

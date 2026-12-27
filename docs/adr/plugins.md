@@ -6,10 +6,10 @@ The version 1 plugin mechanism (dock, views, commands, routes, events, lifecycle
 
 Status: Accepted
 
-The core owns the review loop: bring documents in, show them, comment, hand the comments off, follow them until done. Plugins plug into that loop through nine contribution kinds:
+The core owns the review loop: bring documents in, have them shown, comment, hand the comments off, follow them until done. Plugins plug into that loop through nine contribution kinds:
 
 1. Source: brings in documents that are not in the directory, such as Claude's replies, a merge request, a file on Drive, a range of git commits.
-2. Lens: adds a way to look at a file type, such as drawio, docx, xlsx, OpenAPI, a JSON config as a tree, a log as a timeline. One file can have several lenses.
+2. File type: makes a type of file visible in the Explorer, and shows and edits it, such as markdown, code, CSV, drawio, docx, xlsx. It can also add another view of a type that is already supported, such as a JSON config as a tree or a log as a timeline. The full contract is in document-types.md.
 3. Comment kind: a suggested edit with accept and reject, a question, approval per section, a region marked on an image or diagram.
 4. Sink: hands comments to a Claude session, another agent, a merge request, Drive, a todo file.
 5. Automated reviewer: an agent or tool that comments by itself for the user to accept or dismiss, such as an AI first pass, a style check, broken links, secrets.
@@ -18,14 +18,14 @@ The core owns the review loop: bring documents in, show them, comment, hand the 
 8. Review session: wraps one round of review as a unit with its list of files, read and approved state, and a comparison of this round with the last.
 9. Arrangement: builds the Explorer tree some other way than the directory tree, such as Claude's replies, working files and code in separate groups. It only rearranges documents that exist; it cannot add or hide any. The directory arrangement is always there, and is the fallback when a plugin fails.
 
-This list shapes the ideas; it is not a commitment to build them now.
+This list shapes the ideas; apart from file types, which every document depends on, it is not a commitment to build them now.
 
 Why: sorting plugins by trust level does not say what a plugin does for the user. Trust stays as a separate axis, recorded in security.md.
 
 Consequences:
 1. The shared comment model needs an id, an author, a kind, an anchor and a status.
 2. A document is not necessarily a file on disk, so that source plugins can work.
-3. An anchor defined by a lens always carries a text quote, so Claude can read it without knowing the lens.
+3. An anchor defined by a file type plugin always carries a text quote, so Claude can read it without knowing the plugin.
 
 ## One plugin can declare many contribution kinds
 
@@ -61,6 +61,18 @@ Why: one point of control for every plugin, so the core sets locks, checks paths
 
 Security: whether a capability is a barrier or only a contract depends on the plugin's trust level; see security.md, Plugins.
 
+## File type plugins shipped in the package are enabled by default
+
+Status: Accepted
+
+The markdown, csv, text, diff and media plugins ship in the package and load without an entry in the plugin file. The loader finds them by scanning plugins/ for manifests that declare fileTypes. They use the same manifest and the same file type contribution as an outside plugin, and an outside plugin cannot take their names. The user can disable any of them, once the plugin file below exists.
+
+Why: without them a fresh install shows an empty Explorer.
+
+Consequences:
+1. A shipped plugin that is not a file type plugin, such as claude, still has to be enabled by the user.
+2. Markdown and highlighting code lives in these plugins, not in the core.
+
 ## Plugins are installed through a global file and the reviewdesk plugin command; the --plugin flag goes away
 
 Status: Proposed
@@ -88,6 +100,7 @@ Each user has a plugins.json file in Reviewdesk's configuration directory:
 2. options are the plugin's persistent options.
 3. version is the file format version. On an unknown version Reviewdesk refuses to read the file and says so.
 4. Only the reviewdesk plugin command writes this file, atomically.
+5. A shipped file type plugin is enabled when the file has no entry for it. Disabling it writes an entry with enabled false.
 
 ### The reviewdesk plugin command
 
@@ -106,10 +119,10 @@ add and enable print the info summary before writing, so the user sees what code
 
 ### When reviewdesk runs
 
-1. Reviewdesk loads every plugin enabled in the file.
+1. Reviewdesk loads every plugin enabled in the file, and every shipped file type plugin the file does not disable.
 2. A plugin that fails to load is skipped with a warning on stderr, and Reviewdesk still runs.
 3. The --require-plugin <name> flag (repeatable) requires that plugin to load, or Reviewdesk does not start.
-4. The --no-plugins flag runs without any plugin.
+4. The --no-plugins flag ignores the plugin file and runs with only the shipped file type plugins.
 5. The --plugin-opt <name>.<key>=<value> flag stays, so a host can pass an option for one run. It overrides the persistent option with the same key, and applies only to a plugin that is installed and enabled.
 6. A manifest can declare required options. A plugin missing a required option is not loaded for that run, with a one-line note, and this is not an error.
 7. The --plugin flag is removed.

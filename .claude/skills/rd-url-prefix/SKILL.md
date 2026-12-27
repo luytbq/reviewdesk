@@ -1,6 +1,6 @@
 ---
 name: rd-url-prefix
-description: "markdown-explorer: touching --prefix, the mount point, url building in app.js or documents/markdown.js, or a write that 403s behind a reverse proxy."
+description: "markdown-explorer: touching --prefix, the mount point, url building in app.js or plugins/markdown/markdown.js, or a write that 403s behind a reverse proxy."
 user-invocable: false
 metadata:
   internal: true
@@ -53,7 +53,7 @@ prefix it is itself fetched through.
 
 Every route in the app is a query and a hash: urlFor returns `?path=...`, and every
 pushState and replaceState goes through it, so the path never moves off the mount
-point once the page is loaded. documents/markdown.js relies on the same thing - the `?path=`
+point once the page is loaded. plugins/markdown/markdown.js relies on the same thing - the `?path=`
 href it gives a markdown link is query-only and must *not* be prefixed. The /files
 urls it emits for images and non-markdown links are the one thing in a rendered
 document rooted at the origin, so they are the one thing that takes env.prefix.

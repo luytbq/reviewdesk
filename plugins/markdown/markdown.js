@@ -2,8 +2,6 @@ import MarkdownIt from 'markdown-it';
 import hljs from 'highlight.js/lib/common';
 import { posix } from 'node:path';
 
-export const MARKDOWN_RE = /\.(md|markdown|mdown|mkd)$/i;
-
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 const FRONTMATTER_RE = /^﻿?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m;
 
@@ -365,7 +363,7 @@ function createRenderer() {
     } else {
       const [pathPart, hash] = splitHash(href);
       const rel = resolveRel(safeDecode(pathPart), env.dir);
-      if (rel && MARKDOWN_RE.test(rel)) {
+      if (rel && env.opens(rel)) {
         // Real href so middle-click and copy-link work; the app intercepts the
         // click. Query-only, so it keeps whatever path the app is mounted at and
         // needs no prefix of its own.
@@ -389,14 +387,16 @@ const md = createRenderer();
  * @param {string} prefix  url mount point, normalised: '' or '/docs'. The asset
  *   urls below are rooted at the origin, so they are the one thing in a rendered
  *   document that has to carry it.
+ * @param {(rel: string) => boolean} opens  whether the app itself opens this file;
+ *   a link to any other goes to /files.
  */
-export function renderMarkdown(source, relPosix, prefix = '') {
+export function renderMarkdown(source, relPosix, prefix = '', opens = () => false) {
   const { body, data } = stripFrontmatter(source);
   const dir = posix.dirname(relPosix);
   // Lines are counted in the body; lineOffset shifts them over however many
   // lines the frontmatter took, so they index the raw file the editor loads.
   const lineOffset = countNewlines(source.slice(0, source.length - body.length));
-  const env = { dir: dir === '.' ? '' : dir, prefix, lineOffset, headings: [], hasMermaid: false };
+  const env = { dir: dir === '.' ? '' : dir, prefix, opens, lineOffset, headings: [], hasMermaid: false };
 
   const html = md.render(body, env);
   const title =

@@ -7,7 +7,8 @@ import path from 'node:path';
 
 import { createAuth } from '../src/server/auth.js';
 import { resolveRoot } from '../src/workspace/paths.js';
-import { createApp, listen } from '../src/server/server.js';
+import { loadPlugins } from '../src/plugins/loader.js';
+import { APP_VERSION, createApp, listen } from '../src/server/server.js';
 import { clearTreeCache } from '../src/workspace/tree.js';
 
 const pkg = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
@@ -68,7 +69,8 @@ async function start(opts = {}) {
   await fs.writeFile(path.join(root, 'img', 'a.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 
   clearTreeCache();
-  const server = createApp({ root, password: PASSWORD, ...opts });
+  const plugins = await loadPlugins([], { root, appVersion: APP_VERSION });
+  const server = createApp({ root, plugins, password: PASSWORD, ...opts });
   const { port } = await listen(server, { port: 0, host: '127.0.0.1' });
   const stop = async () => {
     server.closeAllConnections?.();
@@ -173,7 +175,9 @@ test('--password', async (t) => {
     assert.match((await request(port, '/', { headers: { Cookie: session } })).text, /id="app"/);
 
     const config = await request(port, '/api/config', { headers: { Cookie: `theme=dark; ${session}` } });
-    assert.deepEqual(JSON.parse(config.text), { readOnly: false, auth: true, title: null, appVersion: pkg.version, latestVersion: null, shutdown: false, plugins: [], pluginArgs: [] });
+    const { fileTypes, ...settings } = JSON.parse(config.text);
+    assert.ok(fileTypes.length > 0);
+    assert.deepEqual(settings, { readOnly: false, auth: true, title: null, appVersion: pkg.version, latestVersion: null, shutdown: false, plugins: [], pluginArgs: [] });
 
     const events = await request(port, '/api/events?path=README.md', { headers: { Cookie: session }, stream: true });
     assert.equal(events.status, 200);
@@ -292,7 +296,9 @@ test('without --password nothing asks for a session', async (t) => {
   t.after(stop);
 
   assert.equal((await request(port, '/api/tree')).status, 200);
-  assert.deepEqual(JSON.parse((await request(port, '/api/config')).text), { readOnly: false, auth: false, title: null, appVersion: pkg.version, latestVersion: null, shutdown: false, plugins: [], pluginArgs: [] });
+  const { fileTypes, ...settings } = JSON.parse((await request(port, '/api/config')).text);
+  assert.ok(fileTypes.length > 0);
+  assert.deepEqual(settings, { readOnly: false, auth: false, title: null, appVersion: pkg.version, latestVersion: null, shutdown: false, plugins: [], pluginArgs: [] });
   assert.equal((await signIn(port, PASSWORD)).status, 405);
 });
 

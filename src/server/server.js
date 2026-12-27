@@ -6,9 +6,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createAuth, createTokenAuth } from './auth.js';
+import { CommentConflict, CommentStore } from '../comments/store.js';
+import { CommentFileError } from '../shared/comment-file.js';
 import { PathError, safeResolve, toNative, toPosix } from '../workspace/paths.js';
 import { ROUTE_BODY_LIMIT } from '../plugins/loader.js';
-import { MARKDOWN_RE, renderMarkdown } from '../documents/markdown.js';
+import { FileTypeRegistry } from '../documents/registry.js';
 import { searchContents } from '../workspace/search.js';
 import { clearTreeCache, getTree } from '../workspace/tree.js';
 import { Watcher } from '../workspace/watcher.js';
@@ -21,8 +23,10 @@ export const APP_VERSION = JSON.parse(
   fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json'), 'utf8'),
 ).version;
 
-const MAX_MARKDOWN_BYTES = 5 * 1024 * 1024;
 const MAX_LOGIN_BYTES = 4096;
+const MAX_COMMENT_BYTES = 64 * 1024;
+const COMMENT_ROUTE_RE = /^\/api\/comments\/(c_[0-9a-f]{4,16})$/;
+const UNCLAIMED = 'No plugin opens this file type';
 
 const LOOPBACK_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -53,7 +57,7 @@ const PLUGIN_FILE_RE = /^\/plugin\/([a-z][a-z0-9-]{0,31})\/(.+)$/;
 const pluginFileType = (file) => (/\.m?js$/i.test(file) ? {} : { 'Content-Type': mimeFor(file) });
 
 /**
- * Rendered markdown keeps its raw html (render.js), so a document can carry
+ * Rendered markdown keeps its raw html (plugins/markdown), so a document can carry
  * <script>, onerror= or a javascript: link, and the page runs it with every
  * right the page has: saving, deleting, shutting the server down. The policy
  * is what stops that, not a sanitiser, so real documents keep rendering.
@@ -246,16 +250,21 @@ export function createApp({
   // A PluginHost from loadPlugins: plugins activate before the server exists.
   plugins = null,
 }) {
+  // The shipped file type plugins do not count: they serve no file and no route.
   const hasPlugins = plugins !== null && plugins.plugins.length > 0;
+  // Without a PluginHost nothing claims a file, and the explorer is empty.
+  const fileTypes = plugins?.fileTypes ?? new FileTypeRegistry();
   // A change reported to the page makes it refresh the explorer, which marks the
   // files holding comments; inside the cached second it would get the old answer.
   const watcher = new Watcher({ onChange: clearTreeCache });
   const mount = normalizePrefix(prefix);
+  const comments = new CommentStore(root);
+  const relOf = (abs) => toPosix(path.relative(root, abs));
   const auth = password === null || password === undefined ? null : createAuth({ password, mount });
   const tokenAuth = auth || token === null || token === undefined ? null : createTokenAuth({ token, mount });
 
   async function handleTree(req, res) {
-    const { json, etag } = await getTree(root);
+    const { json, etag } = await getTree(root, fileTypes, () => comments.counts());
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, { ETag: etag });
       return res.end();
@@ -271,14 +280,15 @@ export function createApp({
 
   /** Content search over the files the tree shows. A read, so no Origin lock. */
   async function handleSearch(res, query) {
-    sendJson(res, 200, await searchContents(root, query));
+    sendJson(res, 200, await searchContents(root, query, fileTypes));
   }
 
   async function handleFile(res, relPosix) {
     // Containment first, always. Anything that reasons about the path before
     // vetting it is a rule the guard has to be reached through.
     const abs = await safeResolve(root, relPosix);
-    if (!MARKDOWN_RE.test(relPosix)) return sendText(res, 400, 'Not a markdown file');
+    const type = fileTypes.match(relPosix);
+    if (!type) return sendText(res, 400, UNCLAIMED);
 
     let stat;
     try {
@@ -287,27 +297,97 @@ export function createApp({
       return sendText(res, 404, 'Not found');
     }
     if (!stat.isFile()) return sendText(res, 404, 'Not found');
-    if (stat.size > MAX_MARKDOWN_BYTES) return sendText(res, 413, 'File too large');
+    if (stat.size > type.maxBytes) return sendText(res, 413, 'File too large');
 
     // The version is of the bytes rendered here: the line numbers in the html are
     // only good against a source with the same one.
     const buf = await fsp.readFile(abs);
-    const { html, headings, title, hasMermaid } = renderMarkdown(buf.toString('utf8'), relPosix, mount);
+    const { html, headings, title, hasMermaid } = await fileTypes.render(type, { path: relPosix, text: buf.toString('utf8') });
     sendJson(res, 200, {
       path: relPosix,
       html,
       headings,
       title,
       hasMermaid,
+      editable: type.editable,
+      inlineComments: type.inlineComments,
+      ...(type.inlineComments ? {} : await storedComments(relOf(abs))),
       mtime: stat.mtimeMs,
       version: versionOf(buf),
     });
   }
 
+  async function storedComments(rel) {
+    try {
+      return { comments: await comments.list(rel) };
+    } catch (err) {
+      // The document itself is fine, so it still opens.
+      return { comments: [], commentsError: commentProblem(err) };
+    }
+  }
+
+  function commentProblem(err) {
+    if (err instanceof CommentFileError) return `.reviewdesk/comments.md is broken and was left alone: ${err.message}`;
+    if (err instanceof PathError) return '.reviewdesk points outside this directory';
+    if (err instanceof CommentConflict) return 'The comments changed on disk just now. Try again.';
+    if (err.code === 'EACCES' || err.code === 'EPERM') return 'No permission on .reviewdesk/comments.md';
+    throw err;
+  }
+
+  /**
+   * Add, edit or delete a stored comment, under the same locks as a write and in
+   * the same order. The author is the channel the request came through, never
+   * something the body claims: this route is the page, so it is the user.
+   */
+  async function handleComment(req, res, id) {
+    if (readOnly) return sendText(res, 403, 'Read-only. Restart without --read-only to comment.');
+    if (!originAllowed(req)) return sendText(res, 403, 'Forbidden origin');
+    if (!isJson(req)) return sendText(res, 415, 'Expected application/json');
+
+    let body = null;
+    if (req.method !== 'DELETE') {
+      try {
+        body = JSON.parse(await readBody(req, MAX_COMMENT_BYTES));
+      } catch (err) {
+        if (!(err instanceof BodyTooLarge)) return sendText(res, 400, 'Bad request');
+        sendText(res, 413, 'Comment too large');
+        return req.resume();
+      }
+      if (typeof body?.text !== 'string' || body.text.trim() === '') return sendText(res, 400, 'Expected a text');
+    }
+
+    let change;
+    if (id === null) {
+      const { path: rel, line, quote, version, text } = body;
+      if (typeof rel !== 'string' || typeof quote !== 'string' || typeof version !== 'string' || !Number.isInteger(line) || line < 1) {
+        return sendText(res, 400, 'Expected { path, line, quote, version, text }');
+      }
+      const abs = await safeResolve(root, rel);
+      const type = fileTypes.match(rel);
+      if (!type) return sendText(res, 400, UNCLAIMED);
+      if (type.inlineComments) return sendText(res, 400, 'Comments on this file type are written into the file');
+      if ((await fileVersion(abs)) !== version) return sendJson(res, 409, { error: 'conflict' });
+      change = () => comments.add(relOf(abs), { line, quote, text, version, author: 'user' });
+    } else {
+      change = () => (body ? comments.edit(id, body.text) : comments.remove(id));
+    }
+
+    let comment;
+    try {
+      comment = await change();
+    } catch (err) {
+      return sendJson(res, 409, { error: 'comments', message: commentProblem(err) });
+    }
+    if (!comment) return sendText(res, 404, 'No such comment');
+    clearTreeCache();
+    sendJson(res, id === null ? 201 : 200, comment);
+  }
+
   /** The document exactly as it sits on disk: frontmatter, HTML comments, all of it. */
   async function handleRaw(res, relPosix) {
     const abs = await safeResolve(root, relPosix);
-    if (!MARKDOWN_RE.test(relPosix)) return sendText(res, 400, 'Not a markdown file');
+    const type = fileTypes.match(relPosix);
+    if (!type) return sendText(res, 400, UNCLAIMED);
 
     let buf;
     try {
@@ -315,7 +395,7 @@ export function createApp({
     } catch {
       return sendText(res, 404, 'Not found');
     }
-    if (buf.length > MAX_MARKDOWN_BYTES) return sendText(res, 413, 'File too large');
+    if (buf.length > type.maxBytes) return sendText(res, 413, 'File too large');
 
     // Hash the same bytes we are about to hand out, rather than re-reading: the
     // source and the version the editor saves against must describe one file.
@@ -337,11 +417,13 @@ export function createApp({
     if (!isJson(req)) return sendText(res, 415, 'Expected application/json');
 
     const abs = await safeResolve(root, relPosix);
-    if (!MARKDOWN_RE.test(relPosix)) return sendText(res, 400, 'Not a markdown file');
+    const type = fileTypes.match(relPosix);
+    if (!type) return sendText(res, 400, UNCLAIMED);
+    if (!type.editable) return sendText(res, 403, 'This file type is read-only');
 
     let body;
     try {
-      body = JSON.parse(await readBody(req, MAX_MARKDOWN_BYTES));
+      body = JSON.parse(await readBody(req, type.maxBytes));
     } catch (err) {
       if (!(err instanceof BodyTooLarge)) return sendText(res, 400, 'Bad request');
       sendText(res, 413, 'File too large');
@@ -387,7 +469,7 @@ export function createApp({
     if (!isJson(req)) return sendText(res, 415, 'Expected application/json');
 
     const abs = await safeResolve(root, relPosix);
-    if (!MARKDOWN_RE.test(relPosix)) return sendText(res, 400, 'Not a markdown file');
+    if (!fileTypes.match(relPosix)) return sendText(res, 400, UNCLAIMED);
 
     try {
       await readBody(req, 4096); // the body carries nothing yet; drain it anyway
@@ -451,8 +533,12 @@ export function createApp({
       throw err;
     }
 
+    // The rename has happened, so comments that cannot follow must not fail it.
+    await comments.renameDocument(relOf(absFrom), relOf(absTo)).catch((err) => {
+      console.error(`comments did not follow ${relOf(absFrom)}: ${err.message}`);
+    });
     clearTreeCache();
-    sendJson(res, 200, { path: toPosix(path.relative(root, absTo)), version: current });
+    sendJson(res, 200, { path: relOf(absTo), version: current });
   }
 
   /** Read, guard, and validate a { from, to, version } move/rename body. */
@@ -480,7 +566,7 @@ export function createApp({
 
   /**
    * Rename a document, within its own directory. Both names pass safeResolve and
-   * the markdown check, and the version is the same optimistic lock a save uses,
+   * the file type check, and the version is the same optimistic lock a save uses,
    * so a rename cannot land on a file that changed since the reader looked at it.
    */
   async function handleRename(req, res) {
@@ -491,7 +577,7 @@ export function createApp({
     // Containment before anything reasons about either name, as always.
     const absFrom = await safeResolve(root, from);
     const vettedTo = await safeResolve(root, to);
-    if (!MARKDOWN_RE.test(from) || !MARKDOWN_RE.test(to)) return sendText(res, 400, 'Not a markdown file');
+    if (!fileTypes.match(from) || !fileTypes.match(to)) return sendText(res, 400, UNCLAIMED);
     if (path.dirname(absFrom) !== path.dirname(vettedTo)) {
       return sendText(res, 400, 'Rename stays within its directory');
     }
@@ -526,7 +612,7 @@ export function createApp({
 
     const absFrom = await safeResolve(root, from);
     const vettedTo = await safeResolve(root, to);
-    if (!MARKDOWN_RE.test(from) || !MARKDOWN_RE.test(to)) return sendText(res, 400, 'Not a markdown file');
+    if (!fileTypes.match(from) || !fileTypes.match(to)) return sendText(res, 400, UNCLAIMED);
 
     // Same realpath caution as rename: rebuild the destination from the literal
     // final segment joined onto the vetted destination directory, then pin the
@@ -568,7 +654,7 @@ export function createApp({
     if (!isJson(req)) return sendText(res, 415, 'Expected application/json');
 
     const abs = await safeResolve(root, relPosix);
-    if (!MARKDOWN_RE.test(relPosix)) return sendText(res, 400, 'Not a markdown file');
+    if (!fileTypes.match(relPosix)) return sendText(res, 400, UNCLAIMED);
 
     try {
       // A directory would take fs.rm({recursive}); we serve files, so a plain rm
@@ -587,7 +673,7 @@ export function createApp({
   }
 
   /**
-   * Create an empty directory. Not markdown, so no MARKDOWN_RE; safeResolve is
+   * Create an empty directory. It has no file type to check; safeResolve is
    * still what keeps the name inside root. Non-recursive on purpose, so it mirrors
    * handleCreate: an existing name is a 409, and a missing parent is a 404 rather
    * than mkdir -p silently building the whole chain.
@@ -648,7 +734,7 @@ export function createApp({
 
     const absFrom = await safeResolve(root, from);
     const vettedTo = await safeResolve(root, to);
-    if (!MARKDOWN_RE.test(from) || !MARKDOWN_RE.test(to)) return sendText(res, 400, 'Not a markdown file');
+    if (!fileTypes.match(from) || !fileTypes.match(to)) return sendText(res, 400, UNCLAIMED);
     if (path.dirname(absFrom) !== path.dirname(vettedTo)) {
       return sendText(res, 400, 'Duplicate stays within its directory');
     }
@@ -906,7 +992,11 @@ export function createApp({
 
       if (auth && req.method === 'POST' && pathname === '/api/logout') return await handleLogout(req, res);
 
-      // The writes in the app: save, create, delete, folder, duplicate, rename,
+      const commentRoute = COMMENT_ROUTE_RE.exec(pathname);
+      if (commentRoute && (req.method === 'PUT' || req.method === 'DELETE')) return await handleComment(req, res, commentRoute[1]);
+      if (pathname === '/api/comments' && req.method === 'POST') return await handleComment(req, res, null);
+
+      // The writes to documents: save, create, delete, folder, duplicate, rename,
       // move. Everything else is read-only.
       if (req.method === 'PUT') {
         if (pathname !== '/api/file') return sendText(res, 405, 'Method not allowed');
@@ -977,6 +1067,7 @@ export function createApp({
           appVersion: APP_VERSION,
           latestVersion: latestVersion(),
           shutdown: onShutdown !== null && !readOnly,
+          fileTypes: fileTypes.describe(),
           plugins: plugins ? plugins.describe() : [],
           pluginArgs: plugins ? plugins.args : [],
         });

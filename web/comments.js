@@ -91,7 +91,7 @@ function clearOfStyle(lines, at) {
 }
 
 /**
- * @param {number} at  line to insert before, as render.js worked it out
+ * @param {number} at  line to insert before, as the markdown plugin worked it out
  * @param {string} indent  keeps the comment inside the list item it belongs to
  */
 export function insertComment(source, at, indent, comment) {

@@ -60,7 +60,7 @@ function matchOffsets(lineCps, queryCps) {
   return out;
 }
 
-/** Flatten the (cached) tree into its markdown file paths, depth-first. */
+/** Flatten the (cached) tree into its file paths, depth-first. */
 function treeFiles(node, out) {
   for (const child of node.children ?? []) {
     if (child.type === 'file') out.push(child.path);
@@ -70,18 +70,18 @@ function treeFiles(node, out) {
 }
 
 /**
- * Search the contents of every markdown file the explorer shows, for `query`.
+ * Search the contents of every file the explorer shows, for `query`.
  *
  * The file set is the tree itself, flattened, so IGNORED_DIRS, dotfiles, symlink
  * containment and the depth/file caps are the tree's and cannot drift from what the
  * reader sees. No path from the network reaches disk here: the paths come from our
  * own vetted walk.
  */
-export async function searchContents(root, rawQuery) {
+export async function searchContents(root, rawQuery, fileTypes) {
   const queryCps = fold(rawQuery ?? '');
   if (queryCps.length < MIN_QUERY) return { results: [], truncated: false };
 
-  const { tree } = await getTree(root);
+  const { tree } = await getTree(root, fileTypes);
   const files = treeFiles(tree, []);
 
   const results = [];

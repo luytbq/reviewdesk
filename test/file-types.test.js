@@ -1,0 +1,127 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { FileTypeRegistry } from '../src/documents/registry.js';
+import { loadPlugins, validateManifest } from '../src/plugins/loader.js';
+import { APP_VERSION, createApp, listen } from '../src/server/server.js';
+import { resolveRoot } from '../src/workspace/paths.js';
+import { clearTreeCache } from '../src/workspace/tree.js';
+
+const COMMENT = '<!-- [markdown-explorer-comment] on "x": y -->';
+
+async function start(t, files, tamper = () => {}) {
+  const root = await resolveRoot(await fs.mkdtemp(path.join(os.tmpdir(), 'rd-types-')));
+  for (const [rel, text] of Object.entries(files)) await fs.writeFile(path.join(root, rel), text);
+  const plugins = await loadPlugins([], { root, appVersion: APP_VERSION });
+  tamper(plugins);
+  clearTreeCache();
+  const server = createApp({ root, plugins });
+  const { port } = await listen(server, { port: 0, host: '127.0.0.1' });
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    server.closeAllConnections?.();
+    await new Promise((r) => server.close(r));
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const json = async (url) => (await fetch(base + url)).json();
+  const put = (rel, body) =>
+    fetch(`${base}/api/file?path=${rel}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Origin: base },
+      body: JSON.stringify(body),
+    });
+  return { root, base, json, put };
+}
+
+test('the shipped plugins open markdown and csv without any flag', async (t) => {
+  const { json, base } = await start(t, { 'a.md': '# A\n\n[d](d.csv) [t](t.txt)\n', 'd.csv': 'name,qty\nneedle,2\n', 't.txt': 'x' });
+
+  const { children } = await json('/api/tree');
+  assert.deepEqual(children.map((c) => c.name), ['a.md', 'd.csv']);
+
+  const csv = await json('/api/file?path=d.csv');
+  assert.match(csv.html, /<td>needle<\/td>/);
+  assert.deepEqual([csv.title, csv.editable, csv.inlineComments], ['d.csv', true, false]);
+
+  const { html, inlineComments } = await json('/api/file?path=a.md');
+  assert.equal(inlineComments, true);
+  assert.match(html, /data-md-link="d\.csv"/);
+  assert.match(html, /href="\/files\/t\.txt"/);
+
+  assert.equal((await json('/api/search?q=needle')).results[0].path, 'd.csv');
+  assert.equal((await fetch(`${base}/api/file?path=t.txt`)).status, 400);
+  assert.deepEqual((await json('/api/config')).fileTypes.map((f) => f.id), ['csv.table', 'markdown.document']);
+});
+
+test('a csv file saves through the same version lock', async (t) => {
+  const { root, json, put } = await start(t, { 'd.csv': 'a,b\r\n1,2\r\n' });
+  const { version, eol } = await json('/api/raw?path=d.csv');
+  assert.equal((await put('d.csv', { source: 'a,b\n1,3\n', version, eol })).status, 200);
+  assert.equal(await fs.readFile(path.join(root, 'd.csv'), 'utf8'), 'a,b\r\n1,3\r\n');
+  assert.equal((await put('d.csv', { source: 'x', version, eol })).status, 409);
+});
+
+test('a file type that is not editable refuses a save', async (t) => {
+  const { json, put } = await start(t, { 'd.csv': 'a\n' }, (plugins) => {
+    plugins.fileTypes.match('d.csv').editable = false;
+  });
+  const { version, eol } = await json('/api/raw?path=d.csv');
+  assert.equal((await put('d.csv', { source: 'b\n', version, eol })).status, 403);
+});
+
+test('only a type with inline comments has them counted', async (t) => {
+  const { json } = await start(t, { 'a.md': `${COMMENT}\n`, 'd.csv': `${COMMENT}\n` });
+  const { children } = await json('/api/tree');
+  assert.deepEqual(children.map((c) => c.comments), [1, undefined]);
+});
+
+test('the registry matches extensions in any case, names exactly, and the first claim wins', () => {
+  const registry = new FileTypeRegistry();
+  registry.add({ id: 'a', extensions: ['.csv'], names: ['Makefile'] });
+  registry.add({ id: 'b', extensions: ['.csv', '.tsv'], names: [] });
+  assert.equal(registry.match('x/DATA.CSV').id, 'a');
+  assert.equal(registry.match('x/Makefile').id, 'a');
+  assert.equal(registry.match('x/makefile'), null);
+  assert.equal(registry.match('x.tsv').id, 'b');
+  assert.equal(registry.match('csv/readme'), null);
+});
+
+test('a manifest cannot claim files by wildcard or raise the size limit', () => {
+  const check = (type) => () =>
+    validateManifest(
+      { name: 'x', version: '1.0.0', apiVersion: 1, contributes: { fileTypes: [{ id: 'x.y', title: 'T', ...type }] } },
+      { appVersion: APP_VERSION },
+    );
+  assert.doesNotThrow(check({ extensions: ['.x'] }));
+  assert.throws(check({ extensions: ['.*'] }), /extensions/);
+  assert.throws(check({ extensions: [''] }), /extensions/);
+  assert.throws(check({ names: ['*'] }), /names/);
+  assert.throws(check({}), /needs an extension or a name/);
+  assert.throws(check({ extensions: ['.x'], maxBytes: 1e9 }), /maxBytes/);
+});
+
+test('an outside plugin can neither add a file type nor take a shipped name', async (t) => {
+  const root = await resolveRoot(await fs.mkdtemp(path.join(os.tmpdir(), 'rd-types-')));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-plugin-'));
+  t.after(() => Promise.all([root, dir].map((d) => fs.rm(d, { recursive: true, force: true }))));
+  const load = async (name) => {
+    const manifest = { name, version: '1.0.0', apiVersion: 1, contributes: { fileTypes: [{ id: `${name}.t`, title: 'T', extensions: ['.env'] }] } };
+    await fs.writeFile(path.join(dir, 'reviewdesk-plugin.json'), JSON.stringify(manifest));
+    const warnings = [];
+    const host = await loadPlugins([{ dir }], { root, appVersion: APP_VERSION, checkPermissions: false, stderr: (l) => warnings.push(l) });
+    return { host, warnings };
+  };
+  const { host, warnings } = await load('other');
+  assert.equal(host.fileTypes.match('.env'), null);
+  assert.match(warnings.join(''), /file types are only supported/);
+  await assert.rejects(load('csv'), /shipped with reviewdesk/);
+});
+
+test('the shipped plugins load when the served directory holds the package', async () => {
+  const root = await resolveRoot(path.join(import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname), '..'));
+  const host = await loadPlugins([], { root, appVersion: APP_VERSION, host: '0.0.0.0' });
+  assert.deepEqual(host.shipped.map((p) => p.manifest.name), ['csv', 'markdown']);
+});

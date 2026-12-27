@@ -54,7 +54,7 @@ For code and text types, content is always escaped. HTML and SVG never become li
 
 Status: Accepted
 
-The default block list: .env, .pem, .key, id_rsa, credentials. Serving them takes an explicit flag.
+The default block list: .env, .pem, .key, id_rsa, credentials. Serving them takes an explicit flag. The core applies the list before it asks which plugin claims a file, so a plugin declaring .env does not unblock it.
 
 Why: once files beyond markdown can be viewed, Reviewdesk could leak secrets easily, above all through a tunnel.
 
@@ -95,9 +95,18 @@ Whatever puts a comment into a prompt forces it onto one line or marks it clearl
 Status: Accepted
 
 1. A plugin with a server half runs inside the Reviewdesk process and is trusted like the reviewdesk command itself. For it, the capabilities in the manifest are a contract, not a barrier: any bypass is outside the contract and visible in review.
-2. A plugin with only a page half that parses untrusted content, such as a lens, runs in a sandboxed cross-origin iframe with no network, receives only the bytes of the open file, and cannot call the core's API.
+2. A file type view from an outside plugin runs in a sandboxed cross-origin iframe with no network, receives only the bytes of the open file, and cannot call the core's API. This holds even when the plugin also has a server half.
+3. A file type plugin shipped in the package is part of Reviewdesk and is trusted like it: it may render on the server and show its result directly in the document pane, under the page's CSP.
 
-Why: Node has no real isolation boundary for code sharing a process. A lens parses files that came from outside, and its interface is narrow enough (bytes in, view and anchors out) to isolate cheaply.
+Why: Node has no real isolation boundary for code sharing a process. A file type plugin parses files that came from outside, and its interface is narrow enough (bytes in; view, anchors and edited text out) to isolate cheaply. The shipped ones stay out of the iframe because the outline, mermaid and scroll memory need the document in the page.
+
+### A file type plugin never writes a file
+
+Status: Accepted
+
+An editor supplied by a plugin only hands the new text to the core. The core saves it when the user presses the core's own Save button, to the open file only, through every write lock and the version check.
+
+Why: a malicious file that takes over the view parsing it could otherwise rewrite itself without the user knowing.
 
 ### Content taken from a document is untrusted for every plugin
 
@@ -109,7 +118,7 @@ File names, titles, quotes and selections can all be written by a stranger. A ro
 
 Status: Accepted
 
-exposure local (the default): not loaded when Reviewdesk is open to the network. exposure network: loadable, but requires --password. A route that declares a payload registers only when Reviewdesk binds loopback without --allow-host.
+exposure local (the default): not loaded when Reviewdesk is open to the network. exposure network: loadable, but requires --password. The shipped file type plugins are exempt from both rules: they add no routes, and without them there is nothing to read. A route that declares a payload registers only when Reviewdesk binds loopback without --allow-host.
 
 ### Only the user at the command line decides which plugins load
 

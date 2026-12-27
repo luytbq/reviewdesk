@@ -10,11 +10,11 @@ import {
   replaceComment,
   shortenQuote,
 } from '../web/comments.js';
-import { renderMarkdown } from '../src/documents/markdown.js';
+import { renderMarkdown } from '../plugins/markdown/markdown.js';
 
 const dataOf = (comment) => comment.slice('<!--'.length, -'-->'.length);
 
-/** Comment on the block holding `needle`, at the place render.js gives it. */
+/** Comment on the block holding `needle`, at the place the markdown renderer gives it. */
 function commentOn(source, needle, text = 'fix') {
   const { html } = renderMarkdown(source, 'a.md');
   const before = html.slice(0, html.indexOf(needle));

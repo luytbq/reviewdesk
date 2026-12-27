@@ -66,6 +66,9 @@ const state = {
 
   mode: 'view', // 'view' | 'edit'
   readOnly: false,
+  fileTypes: [{ extensions: ['.md'], names: [] }], // what the plugins open, once /api/config has answered
+  editable: true, // whether the open document's file type can be edited
+  inlineComments: true, // whether its comments are lines inside the file; other types keep them in the comment store
   appTitle: 'reviewdesk', // --title, once /api/config has answered
   docTitle: null,
   source: null, // the buffer as last read or written, so dirty is a comparison
@@ -890,7 +893,7 @@ function renderTree() {
   if (children.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'pane-empty';
-    empty.textContent = filtering ? 'No files match.' : 'No markdown files here.';
+    empty.textContent = filtering ? 'No files match.' : 'No files to show here.';
     treeEl.replaceChildren(empty);
     return;
   }
@@ -1136,7 +1139,7 @@ function nearestHeadingId(headings, line) {
 }
 
 /**
- * Scroll a content-search hit's source line into view. render.js puts the raw-file
+ * Scroll a content-search hit's source line into view. The renderer puts the raw-file
  * line each block starts on in data-line; the target is the innermost block that
  * starts at or above it, so a hit in a list lands on its item, not the list.
  * Returns false when no block qualifies, leaving the section anchor to stand.
@@ -1427,8 +1430,16 @@ tabbarEl.addEventListener('click', (event) => {
 
 // New file and rename ------------------------------------------------------
 
-/** Client-side copy of the server's MARKDOWN_RE, for appending .md before asking. */
-const MD_EXT_RE = /\.(md|markdown|mdown|mkd)$/i;
+/** The extension of a name some plugin opens, '' when it is claimed by its whole name, null when nothing opens it. */
+function claimedExt(name) {
+  const lower = name.toLowerCase();
+  for (const { extensions, names } of state.fileTypes) {
+    if (names.includes(name)) return '';
+    const ext = extensions.find((e) => lower.endsWith(e));
+    if (ext) return name.slice(-ext.length);
+  }
+  return null;
+}
 
 const menuEl = document.createElement('div');
 menuEl.id = 'ctx-menu';
@@ -1596,7 +1607,8 @@ function openTreeInput({
 
     committing = true;
     input.disabled = true; // also drops focus; the blur listener must not re-enter
-    const finalName = appendExt && !MD_EXT_RE.test(name) ? `${name}.md` : name;
+    // A renamed file keeps its type when the extension is left off.
+    const finalName = appendExt && claimedExt(name) === null ? name + (claimedExt(initial) ?? '.md') : name;
     const message = await commit(finalName);
     committing = false;
 
@@ -1614,8 +1626,7 @@ function openTreeInput({
 
   input.focus();
   // Renaming, the reader nearly always wants a new stem, not a new extension.
-  const stem = initial.search(MD_EXT_RE);
-  input.setSelectionRange(0, stem === -1 ? initial.length : stem);
+  input.setSelectionRange(0, initial.length - (claimedExt(initial) ?? '').length);
 }
 
 /**
@@ -1707,7 +1718,7 @@ function startFolder(dir) {
   openTreeInput({
     indentDepth: dir === '' ? 0 : dir.split('/').length,
     initial: '',
-    appendExt: false, // a folder name is not a markdown file
+    appendExt: false, // a folder name takes no extension
     label: 'Folder name',
     place: (row) => {
       const details = ensureDirNode(dir);
@@ -1761,7 +1772,7 @@ function siblingNames(dir) {
 }
 
 function suggestCopyName(name, dir) {
-  const ext = (name.match(MD_EXT_RE) ?? ['.md'])[0];
+  const ext = claimedExt(name) ?? '';
   const stem = name.slice(0, name.length - ext.length);
   const taken = siblingNames(dir);
   let candidate = `${stem}-copy${ext}`;
@@ -2341,12 +2352,15 @@ async function loadFile(
   state.viewStale = false;
   state.viewVersion = data.version;
   state.docTitle = data.title;
+  state.editable = data.editable;
+  state.inlineComments = data.inlineComments;
   applyTitle();
   refreshModebar();
 
   docEl.innerHTML = data.html; // 1. content in
   decorateCodeBlocks(); // 2. before mermaid, while the diagram source still exists
-  renderComments(); // also before anything measures: a card has a height
+  if (data.inlineComments) renderComments(); // also before anything measures: a card has a height
+  else renderStoredComments(data.comments);
   state.headings = data.headings; // each carries its source line, for the jump into edit
   renderOutline(data.headings);
   markActiveFile(rel);
@@ -2356,7 +2370,9 @@ async function loadFile(
   if (data.hasMermaid) await renderMermaid(); // 4. heights settle
   if (token !== loadToken) return;
 
-  highlightComments(); // paints ranges, moves nothing
+  if (data.inlineComments) highlightComments(); // paints ranges, moves nothing
+  else highlightStoredComments();
+  if (data.commentsError) showBanner(data.commentsError, [{ label: 'Dismiss', run: hideBanner }]);
 
   // 5. only now, scroll
   if (restoreTop !== null) contentEl.scrollTop = restoreTop;
@@ -2405,7 +2421,7 @@ function refreshModebar() {
   modeViewBtn.setAttribute('aria-pressed', String(!editing));
   modeEditBtn.setAttribute('aria-pressed', String(editing));
   modeViewBtn.disabled = !state.path;
-  modeEditBtn.disabled = !state.path || state.readOnly;
+  modeEditBtn.disabled = !state.path || state.readOnly || !state.editable;
   modeEditBtn.hidden = state.readOnly;
   pluginPage.documentChanged();
 }
@@ -2452,7 +2468,7 @@ async function fetchRaw(rel) {
 }
 
 async function enterEdit() {
-  if (state.readOnly || !state.path || state.mode === 'edit') return;
+  if (state.readOnly || !state.editable || !state.path || state.mode === 'edit') return;
 
   const rel = state.path;
   capturePosition(); // while the document pane can still be measured
@@ -2482,7 +2498,7 @@ async function enterEdit() {
  * The view and the source share no geometry: a diagram is tall rendered and three
  * lines in the source, a paragraph is one long line that wraps. So the edge is
  * placed inside the rendered block it cuts through, and that fraction is carried
- * across to the same block's source lines, which render.js puts on every block as
+ * across to the same block's source lines, which the renderer puts on every block as
  * [data-line, data-line-end). An edge in the margin between two blocks is placed
  * in the blank lines between them the same way. Anchoring on the section heading
  * alone lands a reader deep in a long section back at its start, which in a
@@ -2771,10 +2787,11 @@ addEventListener('beforeunload', (event) => {
 // Review comments ---------------------------------------------------------
 
 /*
- * Select a passage, say what is wrong with it, and the remark is written into the
- * file as an HTML comment under that block. comments.js owns the text of one;
- * render.js says where it can go. The save is the editor's own PUT, so there is
- * no second way to write a document.
+ * Select a passage and say what is wrong with it. In markdown the remark is
+ * written into the file as an HTML comment under that block: comments.js owns the
+ * text of one, the markdown renderer says where it can go, and the save is the
+ * editor's own PUT. Every other file type keeps its remarks in the server's
+ * comment store, through /api/comments, and the file is never touched.
  */
 
 const composerEl = document.createElement('form');
@@ -2796,7 +2813,7 @@ const [composerCancel, composerSave] = composerEl.querySelectorAll('button');
 
 document.body.append(composerEl);
 
-/** The comment being typed: { rel, quote, initial, write }, or null. */
+/** The comment being typed: { rel, quote, initial, write or send }, or null. */
 let draft = null;
 const draftChanged = () => draft !== null && composerText.value !== draft.initial;
 
@@ -3133,6 +3150,19 @@ function startComment(selected) {
   const rect = endRect(selected.range);
   const viewVersion = state.viewVersion;
 
+  if (!state.inlineComments) {
+    const line = sourceLinesOf(selected.range.startContainer)?.line ?? place.line;
+    return openComposer(
+      {
+        rel,
+        quote: selected.quote,
+        initial: '',
+        send: (text) => ['POST', 'api/comments', { path: rel, line: line + 1, quote: selected.quote, version: viewVersion, text }],
+      },
+      rect,
+    );
+  }
+
   // The source as rendered, kept so the block can be found again if somebody
   // else writes the file while this is being typed. Not awaited here: iOS only
   // raises the keyboard for a focus() made inside the tap itself.
@@ -3203,6 +3233,28 @@ async function writeComment(rel, change) {
   return error;
 }
 
+/** A change to the comment store. Resolves to what went wrong, or null. */
+async function sendComment(rel, [method, url, body]) {
+  let res;
+  try {
+    res = await fetch(api(url), { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    return 'Lost the server.';
+  }
+  if (res.status === 401) return 'Your session has ended. Sign in again in another tab, then retry.';
+  if (res.status === 409) {
+    const { message } = await res.json();
+    return message ?? 'This file changed on disk since. Copy your comment, close this, and select the passage again.';
+  }
+  // Deleting a comment that is already gone is what was asked for.
+  if (res.status === 404 && method !== 'DELETE') return 'This comment was removed.';
+  if (!res.ok && res.status !== 404) return `Could not save (${res.status}).`;
+
+  loadTree(); // the explorer marks files that hold comments
+  if (rel === state.path && state.mode === 'view') await loadFile(rel, { push: false, restoreTop: contentEl.scrollTop });
+  return null;
+}
+
 composerEl.addEventListener('submit', async (event) => {
   event.preventDefault();
   const current = draft;
@@ -3212,7 +3264,9 @@ composerEl.addEventListener('submit', async (event) => {
 
   composerSave.disabled = true;
   composerError.hidden = true;
-  const error = await writeComment(current.rel, (source) => current.write(source, text));
+  const error = current.send
+    ? await sendComment(current.rel, current.send(text))
+    : await writeComment(current.rel, (source) => current.write(source, text));
   if (draft !== current) return;
   if (error) showComposerError(error);
   else closeComposer();
@@ -3268,6 +3322,142 @@ function renderComments() {
     cards.push(card);
   }
   renderCommentList(cards);
+}
+
+let storedMarks = []; // what marked becomes for a document whose comments are in the store
+
+/**
+ * Cards for comments kept outside the document. Each goes under the block its
+ * quote is found in. When the quote occurs more than once, the occurrence nearest
+ * the line it was made on wins. One whose quote is gone goes to the top, labelled.
+ *
+ * Matching ignores whitespace, as in highlightComments. Text is kept per node, not
+ * per character, because a table can hold megabytes of it.
+ */
+function renderStoredComments(comments) {
+  storedMarks = [];
+  const squash = (s) => s.replace(/\s+/g, '');
+  const nodes = [];
+  const starts = [];
+  const parts = [];
+  if (comments.length > 0) {
+    let length = 0;
+    walkProse(docEl, {
+      onText(node) {
+        const text = squash(node.data);
+        if (text === '') return;
+        nodes.push(node);
+        starts.push(length);
+        parts.push(text);
+        length += text.length;
+      },
+    });
+  }
+  const prose = parts.join('');
+  const isStart = new Set(starts);
+
+  /** The text node and offset a character of prose came from. */
+  const place = (at) => {
+    let low = 0;
+    let high = nodes.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (starts[mid] <= at) low = mid;
+      else high = mid - 1;
+    }
+    let left = at - starts[low];
+    let offset = 0;
+    for (; ; offset++) if (!/\s/.test(nodes[low].data[offset]) && left-- === 0) break;
+    return [nodes[low], offset];
+  };
+
+  const locate = ({ quote, location }) => {
+    const hint = Number(/^line (\d+)$/.exec(location)?.[1] ?? 1) - 1;
+    const pieces = quote.split(ELLIPSIS).map(squash);
+    const [head, tail] = [pieces[0], pieces.at(-1)];
+    if (head === '' || tail === '') return null;
+    const lineAt = (at) => sourceLinesOf(place(at)[0])?.line ?? 0;
+
+    // Lines only grow along the text, so the nearest occurrence is the first one
+    // from the hinted line on, or the last one before it.
+    let low = 0;
+    let high = nodes.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if ((sourceLinesOf(nodes[mid])?.line ?? 0) < hint) low = mid + 1;
+      else high = mid;
+    }
+    const from = starts[low] ?? prose.length;
+    const nearest = [prose.indexOf(head, from), from > 0 ? prose.lastIndexOf(head, from - 1) : -1]
+      .filter((at) => at !== -1)
+      .sort((a, b) => Math.abs(lineAt(a) - hint) - Math.abs(lineAt(b) - hint))[0];
+    if (nearest === undefined) return null;
+
+    // On that line, a whole cell beats the same characters inside another cell.
+    let chosen = nearest;
+    for (let at = nearest; at !== -1 && lineAt(at) === lineAt(nearest); at = prose.indexOf(head, at + 1)) {
+      if (!isStart.has(at) || (at + head.length < prose.length && !isStart.has(at + head.length))) continue;
+      chosen = at;
+      break;
+    }
+    const tailAt = pieces.length === 1 ? chosen : prose.indexOf(tail, chosen + head.length);
+    if (tailAt === -1) return null;
+    const best = { start: place(chosen), endAt: tailAt + tail.length - 1 };
+    const range = new Range();
+    range.setStart(...best.start);
+    const [endNode, endOffset] = place(best.endAt);
+    range.setEnd(endNode, endOffset + 1);
+    return range;
+  };
+
+  const located = comments.map((comment) => ({ comment, range: locate(comment) }));
+  const lastUnder = new Map(); // block --> the last card row put under it, so cards keep their order
+  const cards = [];
+  const lost = [];
+  for (const { comment, range } of located) {
+    const card = document.createElement('aside');
+    card.className = 'rd-comment';
+    card.setAttribute('aria-label', 'Review comment');
+    cardSource.set(card, { id: comment.id, quote: comment.quote, text: comment.text, lost: range === null });
+    if (!state.readOnly) card.title = 'Right-click to edit or delete';
+    const body = document.createElement('div');
+    body.className = 'rd-comment-text';
+    body.textContent = comment.text;
+    card.append(body);
+    cards.push(card);
+
+    if (range === null) {
+      const label = document.createElement('div');
+      label.className = 'rd-comment-lost';
+      label.textContent = `${LOST_LABEL}: ${comment.quote}`;
+      card.prepend(label);
+      lost.push(card);
+      continue;
+    }
+
+    storedMarks.push({ card, range });
+    const block = range.endContainer.parentElement.closest('[data-line]') ?? docEl.lastElementChild;
+    let holder = card;
+    if (block.localName === 'tr') {
+      holder = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = block.cells.length;
+      cell.append(card);
+      holder.append(cell);
+    }
+    (lastUnder.get(block) ?? block).after(holder);
+    lastUnder.set(block, holder);
+  }
+  docEl.prepend(...lost);
+  // The list reads in page order, not in the order the comments were made.
+  renderCommentList(cards.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)));
+}
+
+const LOST_LABEL = 'This passage changed';
+
+function highlightStoredComments() {
+  marked = globalThis.CSS?.highlights ? storedMarks : [];
+  if (globalThis.CSS?.highlights) CSS.highlights.set('rd-comment', new Highlight(...marked.map(({ range }) => range)));
 }
 
 let marked = []; // { card, range } for each passage on the page that is marked
@@ -3360,7 +3550,8 @@ function renderCommentList(cards) {
       const item = document.createElement('button');
       item.type = 'button';
       const text = document.createElement('span'); // a button will not clamp its own lines
-      text.textContent = cardSource.get(card).text;
+      const { text: said, lost } = cardSource.get(card);
+      text.textContent = lost ? `${LOST_LABEL}: ${said}` : said;
       item.append(text);
       item.addEventListener('click', () => {
         closeDrawer(); // on a phone the list is over the comment it is jumping to
@@ -3394,12 +3585,13 @@ function jumpToComment(card) {
 
 function editComment(card) {
   if (!mayDropDraft()) return;
-  const { raw, line, quote, text } = cardSource.get(card);
+  const { id, raw, line, quote, text } = cardSource.get(card);
   openComposer(
     {
       rel: state.path,
       quote,
       initial: text,
+      send: id ? (edited) => ['PUT', `api/comments/${id}`, { text: edited }] : null,
       write: (source, edited) => replaceComment(source, raw, line, formatComment({ quote, text: edited })),
     },
     card.getBoundingClientRect(),
@@ -3408,8 +3600,13 @@ function editComment(card) {
 
 async function deleteComment(card) {
   if (!confirm('Delete this comment?')) return;
-  const { raw, line } = cardSource.get(card);
+  const { id, raw, line } = cardSource.get(card);
   const rel = state.path;
+  if (id) {
+    const failed = await sendComment(rel, ['DELETE', `api/comments/${id}`]);
+    if (failed) showBanner(failed, [{ label: 'Dismiss', run: hideBanner }]);
+    return;
+  }
   let gone = false;
   const error = await writeComment(rel, (source) => {
     const next = replaceComment(source, raw, line, null);
@@ -3704,6 +3901,7 @@ async function loadConfig() {
     if (res.ok) {
       const config = await res.json();
       state.readOnly = config.readOnly === true;
+      if (Array.isArray(config.fileTypes)) state.fileTypes = config.fileTypes;
       signOutBtn.hidden = config.auth !== true;
       shutdownBtn.hidden = config.shutdown !== true;
       if (typeof config.title === 'string' && config.title) {
@@ -3732,7 +3930,7 @@ async function init() {
     showNotice(
       tree && tree.children.length > 0
         ? '<p>Pick a file on the left.</p>'
-        : '<p>No markdown files under this directory.</p>',
+        : '<p>No files to show under this directory.</p>',
     );
   }
   // A document that failed to open opened no stream, and the plugins need one.

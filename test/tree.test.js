@@ -6,6 +6,10 @@ import path from 'node:path';
 
 import { buildTree, getTree, clearTreeCache } from '../src/workspace/tree.js';
 import { resolveRoot } from '../src/workspace/paths.js';
+import { loadPlugins } from '../src/plugins/loader.js';
+import { APP_VERSION } from '../src/server/server.js';
+
+const { fileTypes } = await loadPlugins([], { root: os.tmpdir(), appVersion: APP_VERSION });
 
 async function fixture(files) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-tree-'));
@@ -32,7 +36,7 @@ test('lists markdown and ignores everything else', async (t) => {
 
   // Case-insensitive, the way a file explorer orders things: README.md sorts on
   // "r", not on the fact that it happens to be uppercase.
-  const tree = await buildTree(root);
+  const tree = await buildTree(root, fileTypes);
   assert.deepEqual(names(tree.children), ['legacy.mdown', 'notes.markdown', 'old.mkd', 'README.md']);
   assert.equal(tree.fileCount, 4);
 });
@@ -47,7 +51,7 @@ test('prunes directories with no markdown anywhere beneath them', async (t) => {
   });
   t.after(() => fs.rm(root, { recursive: true, force: true }));
 
-  const tree = await buildTree(root);
+  const tree = await buildTree(root, fileTypes);
   assert.deepEqual(names(tree.children), ['deep', 'docs']);
 
   const deep = tree.children.find((n) => n.name === 'deep');
@@ -65,7 +69,7 @@ test('skips ignored and dotted directories', async (t) => {
   });
   t.after(() => fs.rm(root, { recursive: true, force: true }));
 
-  const tree = await buildTree(root);
+  const tree = await buildTree(root, fileTypes);
   assert.deepEqual(names(tree.children), ['keep.md']);
 });
 
@@ -78,7 +82,7 @@ test('directories sort before files, with numeric collation', async (t) => {
   });
   t.after(() => fs.rm(root, { recursive: true, force: true }));
 
-  const tree = await buildTree(root);
+  const tree = await buildTree(root, fileTypes);
   assert.deepEqual(names(tree.children), ['alpha', 'zeta', '9.md', '10.md']);
 });
 
@@ -93,7 +97,7 @@ test('a symlink cycle does not hang the walk', async (t) => {
     throw err;
   }
 
-  const tree = await buildTree(root);
+  const tree = await buildTree(root, fileTypes);
   assert.deepEqual(names(tree.children), ['docs']);
 });
 
@@ -114,7 +118,7 @@ test('a symlink escaping root is skipped', async (t) => {
     throw err;
   }
 
-  const tree = await buildTree(root);
+  const tree = await buildTree(root, fileTypes);
   assert.deepEqual(names(tree.children), ['a.md']);
 });
 
@@ -127,10 +131,10 @@ test('depth and file caps are honoured', async (t) => {
   });
   t.after(() => fs.rm(root, { recursive: true, force: true }));
 
-  const shallow = await buildTree(root, { maxDepth: 1 });
+  const shallow = await buildTree(root, fileTypes, { maxDepth: 1 });
   assert.deepEqual(names(shallow.children), ['one.md', 'three.md', 'two.md']);
 
-  const capped = await buildTree(root, { maxFiles: 2 });
+  const capped = await buildTree(root, fileTypes, { maxFiles: 2 });
   assert.equal(capped.truncated, true);
   assert.ok(capped.fileCount <= 2);
 });
@@ -139,7 +143,7 @@ test('an empty directory yields an empty tree, not an error', async (t) => {
   const root = await fixture({});
   t.after(() => fs.rm(root, { recursive: true, force: true }));
 
-  const tree = await buildTree(root);
+  const tree = await buildTree(root, fileTypes);
   assert.deepEqual(tree.children, []);
   assert.equal(tree.fileCount, 0);
 });
@@ -149,14 +153,14 @@ test('the etag is stable for an unchanged tree and moves when it changes', async
   t.after(() => fs.rm(root, { recursive: true, force: true }));
 
   clearTreeCache();
-  const first = await getTree(root);
+  const first = await getTree(root, fileTypes);
   clearTreeCache();
-  const again = await getTree(root);
+  const again = await getTree(root, fileTypes);
   assert.equal(first.etag, again.etag);
 
   await fs.writeFile(path.join(root, 'b.md'), '# b');
   clearTreeCache();
-  const changed = await getTree(root);
+  const changed = await getTree(root, fileTypes);
   assert.notEqual(changed.etag, first.etag);
 });
 
@@ -195,13 +199,13 @@ test('a file holding comments carries its count, and a change on disk updates it
 
   const file = (tree, name) => tree.children[0].children.find((n) => n.name === name);
 
-  let tree = await buildTree(root);
+  let tree = await buildTree(root, fileTypes);
   assert.equal(file(tree, 'review.md').comments, 2);
   assert.equal('comments' in file(tree, 'plain.md'), false);
 
   await fs.writeFile(path.join(root, 'docs/review.md'), `# R\n\nA.\n\nB.\n${COMMENT}\n`);
   await fs.writeFile(path.join(root, 'docs/plain.md'), `# P\n\n${COMMENT}\n`);
-  tree = await buildTree(root);
+  tree = await buildTree(root, fileTypes);
   assert.equal(file(tree, 'review.md').comments, 1);
   assert.equal(file(tree, 'plain.md').comments, 1);
 });

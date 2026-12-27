@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { resolveRoot } from '../src/workspace/paths.js';
-import { createApp, listen } from '../src/server/server.js';
+import { loadPlugins } from '../src/plugins/loader.js';
+import { APP_VERSION, createApp, listen } from '../src/server/server.js';
 import { clearTreeCache } from '../src/workspace/tree.js';
 import { applyEol, atomicWrite, detectEol, fileVersion } from '../src/workspace/write.js';
 
@@ -56,7 +57,8 @@ async function fixture() {
 
 async function start(root, opts = {}) {
   clearTreeCache();
-  const server = createApp({ root, ...opts });
+  const plugins = await loadPlugins([], { root, appVersion: APP_VERSION });
+  const server = createApp({ root, plugins, ...opts });
   const address = await listen(server, { port: 0, host: '127.0.0.1' });
   const stop = () =>
     new Promise((resolve) => {
@@ -259,7 +261,9 @@ test('--read-only serves but does not save', async (t) => {
   });
 
   assert.equal((await fetch(`${base}/api/config`)).status, 200);
-  assert.deepEqual(await (await fetch(`${base}/api/config`)).json(), { readOnly: true, auth: false, title: null, appVersion: pkg.version, latestVersion: null, shutdown: false, plugins: [], pluginArgs: [] });
+  const { fileTypes, ...settings } = await (await fetch(`${base}/api/config`)).json();
+  assert.ok(fileTypes.length > 0);
+  assert.deepEqual(settings, { readOnly: true, auth: false, title: null, appVersion: pkg.version, latestVersion: null, shutdown: false, plugins: [], pluginArgs: [] });
 
   const { version } = await raw(base, 'README.md');
   const res = await save(port, 'README.md', { source: '# Changed\n', version, eol: 'lf' });

@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { slugify, stripFrontmatter, renderMarkdown } from '../src/documents/markdown.js';
+import { slugify, stripFrontmatter, renderMarkdown as render } from '../plugins/markdown/markdown.js';
+
+const renderMarkdown = (source, rel, prefix) => render(source, rel, prefix, (target) => /\.(md|csv)$/.test(target));
 
 test('slugify keeps non-ASCII letters', () => {
   assert.equal(slugify('Café Menu'), 'café-menu');

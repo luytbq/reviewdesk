@@ -6,13 +6,19 @@ metadata:
   internal: true
 ---
 
-### A review comment is one line of the source, and where that line goes is documents/markdown.js's decision
+### Two places a comment can live
+
+A type whose manifest says inlineComments (markdown only) keeps comments inside the file; that is what most of this skill describes. Every other type goes through /api/comments into .reviewdesk/comments.md: src/shared/comment-file.js is the syntax, src/comments/store.js the only writer, renderStoredComments in app.js places the cards. /api/file carries the stored comments with the document, so no second request can land after the scroll has settled. A stored comment has an id on its card, which is what editComment and deleteComment branch on.
+
+A stored comment is found again by its quote, nearest the line it was made on, and a whole table cell beats the same characters inside another cell. The search must not visit every occurrence: a value like 1 can sit in a table 100,000 times.
+
+### A review comment is one line of the source, and where that line goes is plugins/markdown/markdown.js's decision
 
 web/comments.js owns the text of a comment and is free of DOM so node:test can reach it; app.js owns the selection, the composer and the cards. There is no endpoint for it: a comment is a GET /api/raw, a splice, and the editor's own PUT, so the version lock, the eol round trip and the Origin lock all come for free.
 
 The format answers to md-to-docx as well as to this app. md-to-docx drops an HTML comment only when it *starts a line* (mid-line, or behind a `>`, it is printed into the .docx), and reads one whose text starts with @ as a directive. So a comment is always alone on its line and always starts with the bracket. One line rather than several, because resolving one means deleting a line, and because a blank line inside a multi-line comment in a list item ends the item and leaks the rest as text.
 
-notePlaces in documents/markdown.js works out, for every block, a line where the comment changes nothing: after the outermost table or blockquote, inside the list item it belongs to (hence the indent; at column 0 it would end the list), above the items nested under it, and before a fence that never closes. clearOfStyle in comments.js then moves it out of an md-to-docx @style paragraph, which would otherwise swallow it as text. To check a change to either, insert a comment at every place of a pile of real documents and compare md-to-docx's parseMarkdown output, and the html with comments stripped, before and after: both must be identical.
+notePlaces in plugins/markdown/markdown.js works out, for every block, a line where the comment changes nothing: after the outermost table or blockquote, inside the list item it belongs to (hence the indent; at column 0 it would end the list), above the items nested under it, and before a fence that never closes. clearOfStyle in comments.js then moves it out of an md-to-docx @style paragraph, which would otherwise swallow it as text. To check a change to either, insert a comment at every place of a pile of real documents and compare md-to-docx's parseMarkdown output, and the html with comments stripped, before and after: both must be identical.
 
 Raw html blocks have no element to carry data-line, and cannot be wrapped because `<details>` opens in one block and closes in another. Their lines travel in an `<!--rd-lines {...}-->` comment node just ahead of them.
 

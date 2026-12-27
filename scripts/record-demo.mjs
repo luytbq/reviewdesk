@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 
 import { resolveRoot } from '../src/workspace/paths.js';
-import { createApp, listen } from '../src/server/server.js';
+import { loadPlugins } from '../src/plugins/loader.js';
+import { APP_VERSION, createApp, listen } from '../src/server/server.js';
 import { clearTreeCache } from '../src/workspace/tree.js';
 
 const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'demo.gif');
@@ -271,7 +272,7 @@ async function toGif(ffmpeg, webm, gif) {
 // ---------------------------------------------------------------------------
 
 const root = await makeFixture();
-const server = createApp({ root });
+const server = createApp({ root, plugins: await loadPlugins([], { root, appVersion: APP_VERSION }) });
 const address = await listen(server, { port: 0, host: '127.0.0.1' });
 const videoDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-demo-video-'));
 

@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { resolveRoot } from '../src/workspace/paths.js';
-import { createApp, listen } from '../src/server/server.js';
+import { loadPlugins } from '../src/plugins/loader.js';
+import { APP_VERSION, createApp, listen } from '../src/server/server.js';
 import { clearTreeCache } from '../src/workspace/tree.js';
 
 const PUBLIC = new URL('../web/', import.meta.url);
@@ -29,7 +30,8 @@ async function start(opts = {}) {
   await fs.writeFile(path.join(root, 'evil.js'), 'window.pwned = 1');
   await fs.symlink('evil.js', path.join(root, 'logo.png'));
   clearTreeCache();
-  const server = createApp({ root, ...opts });
+  const plugins = await loadPlugins([], { root, appVersion: APP_VERSION });
+  const server = createApp({ root, plugins, ...opts });
   const { port } = await listen(server, { port: 0, host: '127.0.0.1' });
   const get = (p) => fetch(`http://127.0.0.1:${port}${p}`);
   return { get, stop: () => new Promise((r) => server.close(r)) };

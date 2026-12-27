@@ -6,6 +6,8 @@ Status: Accepted
 
 Every comment on every document type, markdown included, lives in .reviewdesk/comments.md under the root Reviewdesk serves. .reviewdesk holds a .gitignore containing the single line "*", so running Reviewdesk on a repo does not dirty it. Snapshots of a document's content at comment time and at resolve time live in .reviewdesk/snapshots, named by content hash. markdown-explorer's inline comments (an HTML comment line inside the file) are not read.
 
+Built so far: every type except markdown uses the comment file, with creating, editing and deleting from the page. Markdown still writes its comments inline, until handling and closing comments are built. Snapshots are not built.
+
 Why: inline comments do not work for other file types (JSON has no comment syntax, inserting into code changes the code, a binary file has nowhere to insert), and cannot hold a comment's state. Keeping inline for markdown and a sidecar for the rest means two read and write paths, two formats and two test suites. One JSONL file per document in a tree mirroring the documents is hard to operate (many files, empty directories, orphans when a document is renamed from outside) and hard for a person to read.
 
 Consequences:

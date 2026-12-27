@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { resolveRoot } from '../src/workspace/paths.js';
-import { createApp, listen } from '../src/server/server.js';
+import { loadPlugins } from '../src/plugins/loader.js';
+import { APP_VERSION, createApp, listen } from '../src/server/server.js';
 import { clearTreeCache } from '../src/workspace/tree.js';
 
 const TOKEN = 'tok_EN-0123456789abcdef';
@@ -16,7 +17,8 @@ async function start(opts = {}) {
   const root = await resolveRoot(tmp);
   await fs.writeFile(path.join(root, 'a.md'), '# a\n');
   clearTreeCache();
-  const server = createApp({ root, token: TOKEN, ...opts });
+  const plugins = await loadPlugins([], { root, appVersion: APP_VERSION });
+  const server = createApp({ root, plugins, token: TOKEN, ...opts });
   const { port } = await listen(server, { port: 0, host: '127.0.0.1' });
   // http.request rather than fetch: fetch will not send an Origin of our choosing,
   // and a client that is not a browser can.

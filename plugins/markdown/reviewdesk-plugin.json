@@ -1,0 +1,18 @@
+{
+  "name": "markdown",
+  "displayName": "Markdown",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "server": "./server.js",
+  "contributes": {
+    "fileTypes": [
+      {
+        "id": "markdown.document",
+        "title": "Document",
+        "extensions": [".md", ".markdown", ".mdown", ".mkd"],
+        "editable": true,
+        "inlineComments": true
+      }
+    ]
+  }
+}

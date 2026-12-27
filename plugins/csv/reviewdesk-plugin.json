@@ -1,0 +1,17 @@
+{
+  "name": "csv",
+  "displayName": "CSV",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "server": "./server.js",
+  "contributes": {
+    "fileTypes": [
+      {
+        "id": "csv.table",
+        "title": "Table",
+        "extensions": [".csv"],
+        "editable": true
+      }
+    ]
+  }
+}

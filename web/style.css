@@ -1204,6 +1204,12 @@ body > #composer .composer-quote {
   white-space: nowrap;
 }
 
+.rd-comment-lost {
+  margin-bottom: 4px;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
 .rd-comment-text {
   overflow-wrap: anywhere;
   white-space: pre-wrap;

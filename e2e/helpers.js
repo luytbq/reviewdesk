@@ -110,7 +110,7 @@ export async function launch({ readOnly = false, prefix = '', password = null, t
       '- [to the naïve approach](../README.md#naïve-approach)\n' +
       '- [outbound](https://example.com)\n',
   );
-  await fs.writeFile(path.join(root, 'src', 'index.js'), 'console.log(1)'); // no markdown: must be pruned
+  await fs.writeFile(path.join(root, 'src', 'index.js'), 'console.log(1)'); // no plugin opens it: must be pruned
 
   clearTreeCache();
   const pluginDirs = [];
@@ -122,18 +122,16 @@ export async function launch({ readOnly = false, prefix = '', password = null, t
     const name = JSON.parse(await fs.readFile(path.join(copy, 'reviewdesk-plugin.json'), 'utf8')).name;
     if (opts) options[name] = opts;
   }
-  const pluginHost = plugins.length
-    ? await loadPlugins(pluginDirs.map((dir) => ({ dir })), {
-        root,
-        appVersion: APP_VERSION,
-        readOnly,
-        mount: normalizePrefix(prefix),
-        password,
-        options,
-        notify,
-        checkPermissions: false,
-      })
-    : null;
+  const pluginHost = await loadPlugins(pluginDirs.map((dir) => ({ dir })), {
+    root,
+    appVersion: APP_VERSION,
+    readOnly,
+    mount: normalizePrefix(prefix),
+    password,
+    options,
+    notify,
+    checkPermissions: false,
+  });
   const server = createApp({ root, readOnly, prefix, password, title, onShutdown, serveAll, plugins: pluginHost });
   const address = await listen(server, { port: 0, host: '127.0.0.1' });
   // Carries the mount point, so a spec goes to `${base}/?path=...` either way and
@@ -143,7 +141,7 @@ export async function launch({ readOnly = false, prefix = '', password = null, t
   const stop = async () => {
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
-    await pluginHost?.deactivate();
+    await pluginHost.deactivate();
     await fs.rm(root, { recursive: true, force: true });
     for (const dir of pluginDirs) await fs.rm(dir, { recursive: true, force: true });
   };

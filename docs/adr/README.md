@@ -9,7 +9,7 @@ Security decisions always live in security.md, even when they belong to a featur
 | File | Covers |
 |---|---|
 | [product.md](product.md) | What Reviewdesk is next to markdown-explorer, the name |
-| [document-types.md](document-types.md) | Which files can be viewed and commented on, the document type registry |
+| [document-types.md](document-types.md) | File type plugins, what they do and what the core does for them, which types ship |
 | [comments.md](comments.md) | Where comments live, their format, anchoring, lifecycle, how they are resolved |
 | [plugins.md](plugins.md) | What plugins are for, installing and enabling them, loading them at run time |
 | [security.md](security.md) | Every security decision, by area |
