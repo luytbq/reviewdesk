@@ -188,7 +188,7 @@ test('loading refuses two plugins of one name, a folder inside the root and a ro
   const outer = await makePlugin();
   const nestedRoot = path.join(outer, 'docs');
   await fs.mkdir(nestedRoot);
-  await assert.rejects(load([outer], { root: nestedRoot }), /must not contain each other/);
+  await assert.rejects(load([outer], { root: await resolveRoot(nestedRoot) }), /must not contain each other/);
 });
 
 test('a plugin option for a plugin that was not loaded is refused', async () => {

@@ -74,7 +74,6 @@ const withTimeout = (promise, ms, message) => {
     promise,
     new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error(message)), ms);
-      timer.unref?.();
     }),
   ]).finally(() => clearTimeout(timer));
 };
