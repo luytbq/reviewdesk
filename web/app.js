@@ -62,6 +62,8 @@ const state = {
   suppressSpy: false,
 
   treeEditing: false, // an inline input is open in the tree; renders are deferred
+  selected: new Set(), // files picked with ctrl- or shift-click, for one bulk action
+  selectAnchor: null, // where the next shift-click's range starts
   renamePending: null, // old path of a rename in flight; its deletion event is ours
 
   mode: 'view', // 'view' | 'edit'
@@ -834,6 +836,7 @@ function treeNode(node, depth, filtering) {
     link.draggable = true; // dragged onto a directory to move it there
     link.style.setProperty('--depth', depth);
     link.append(labelFor(node));
+    if (state.selected.has(node.path)) link.classList.add('selected');
     if (node.comments) {
       link.dataset.comments = node.comments;
       link.title = `${node.path} · ${node.comments} comment${node.comments === 1 ? '' : 's'}`;
@@ -899,6 +902,11 @@ function renderTree() {
   }
 
   treeEl.replaceChildren(...children.map((n) => treeNode(n, 0, filtering)));
+
+  // A file the filter hid, or one that went away, would otherwise be deleted
+  // along with the rows the reader can see.
+  const shown = new Set([...treeEl.querySelectorAll('a.file')].map((link) => link.dataset.path));
+  for (const rel of state.selected) if (!shown.has(rel)) state.selected.delete(rel);
 }
 
 function markActiveFile(rel) {
@@ -1288,15 +1296,72 @@ function openTreeLink(link) {
   loadFile(rel, line === null ? {} : { targetLine: line - 1 });
 }
 
+// Multi-select ---------------------------------------------------------------
+
+function paintSelection() {
+  for (const link of treeEl.querySelectorAll('a.file')) {
+    link.classList.toggle('selected', state.selected.has(link.dataset.path));
+  }
+}
+
+function clearSelection() {
+  if (state.selected.size === 0) return;
+  state.selected.clear();
+  paintSelection();
+}
+
+/** Rows inside a closed directory are not on screen, so a range skips them. */
+const visibleFileRows = () => [...treeEl.querySelectorAll('a.file')].filter((link) => link.offsetParent !== null);
+
+/**
+ * Ctrl (Cmd on a Mac) toggles one row, shift takes every visible row between the
+ * anchor and this one. The open file joins only through a shift range anchored
+ * on it: the README opened on arrival must not ride along into a bulk delete.
+ */
+function selectFromClick(link, event) {
+  const rel = link.dataset.path;
+  if (event.shiftKey) {
+    const rows = visibleFileRows().map((row) => row.dataset.path);
+    const from = rows.indexOf(state.selectAnchor ?? state.path);
+    const to = rows.indexOf(rel);
+    if (!(event.ctrlKey || event.metaKey)) state.selected.clear();
+    if (from === -1) state.selected.add(rel);
+    else for (let i = Math.min(from, to); i <= Math.max(from, to); i++) state.selected.add(rows[i]);
+  } else {
+    if (state.selected.has(rel)) state.selected.delete(rel);
+    else state.selected.add(rel);
+    state.selectAnchor = rel;
+  }
+  paintSelection();
+}
+
+addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || state.selected.size === 0) return;
+  // The first press closes an open context menu, and only that.
+  if (!menuEl.hidden || event.target.closest?.('input, textarea')) return;
+  clearSelection();
+});
+
 treeEl.addEventListener('click', (event) => {
-  // Leave the href alone for modified clicks: open-in-new-tab and copy-link
-  // are the reason the tree renders real anchors in the first place.
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (event.button !== 0 || event.altKey) return;
+
+  // Ctrl- and shift-click on a tree row select instead of opening a new tab,
+  // except under --read-only, where a selection has nothing to act on. Search
+  // results keep the browser's handling for every modified click.
+  const modified = event.metaKey || event.ctrlKey || event.shiftKey;
+  const row = event.target.closest('a.file');
+  if (modified && row && !state.readOnly) {
+    event.preventDefault();
+    return selectFromClick(row, event);
+  }
+  if (modified) return;
 
   const link = event.target.closest('a.file, a.search-line, a.search-file');
   if (!link) return;
 
   event.preventDefault();
+  clearSelection();
+  if (row) state.selectAnchor = row.dataset.path;
   openTreeLink(link);
 });
 
@@ -1497,7 +1562,14 @@ treeEl.addEventListener('contextmenu', (event) => {
   const summary = event.target.closest('summary');
   const items = [];
 
-  if (link) {
+  // Right-clicking outside the selection drops it, so the menu never acts on
+  // rows other than the one under the pointer without saying so.
+  if (!link || !state.selected.has(link.dataset.path)) clearSelection();
+
+  if (link && state.selected.size > 1) {
+    const rels = [...state.selected];
+    items.push({ label: `Delete ${rels.length} files`, run: () => startDeleteMany(rels) });
+  } else if (link) {
     const rel = link.dataset.path;
     if (!state.readOnly) {
       const dir = parentDir(rel);
@@ -1841,20 +1913,65 @@ function startDelete(rel) {
   ]);
 }
 
-async function deleteFile(rel) {
-  let res;
+function startDeleteMany(rels) {
+  const names = rels.length <= 5 ? ` (${rels.map((rel) => rel.split('/').pop()).join(', ')})` : '';
+  showBanner(`Delete ${rels.length} files${names}? This cannot be undone.`, [
+    {
+      label: 'Delete',
+      run: () => {
+        hideBanner();
+        deleteFiles(rels);
+      },
+    },
+    { label: 'Cancel', run: hideBanner },
+  ]);
+}
+
+/** One request per file, in turn: there is no bulk endpoint, and none is needed. */
+async function deleteFiles(rels) {
+  const failed = [];
+  for (const rel of rels) {
+    const status = await requestDelete(rel);
+    if (status === null) {
+      failed.push(...rels.slice(rels.indexOf(rel)));
+      break;
+    }
+    if (status === 200) forgetDeleted(rel);
+    else failed.push(rel);
+  }
+  state.selected.clear();
+  state.selectAnchor = null;
+  await loadTree();
+  if (failed.length) {
+    showBanner(`Could not delete ${failed.length} of ${rels.length} files: ${failed.join(', ')}.`, [
+      { label: 'OK', run: hideBanner },
+    ]);
+  }
+}
+
+/** The response status, or null when the server could not be reached. */
+async function requestDelete(rel) {
   try {
-    res = await fetch(api(`api/file?path=${encodeURIComponent(rel)}`), {
+    const res = await fetch(api(`api/file?path=${encodeURIComponent(rel)}`), {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });
+    return res.ok ? 200 : res.status;
   } catch {
-    return showBanner('Lost the server.', [{ label: 'OK', run: hideBanner }]);
+    return null;
   }
-  if (!res.ok) {
-    return showBanner(`Could not delete (${res.status}).`, [{ label: 'OK', run: hideBanner }]);
-  }
+}
 
+async function deleteFile(rel) {
+  const status = await requestDelete(rel);
+  if (status === null) return showBanner('Lost the server.', [{ label: 'OK', run: hideBanner }]);
+  if (status !== 200) return showBanner(`Could not delete (${status}).`, [{ label: 'OK', run: hideBanner }]);
+  forgetDeleted(rel);
+  await loadTree();
+}
+
+/** The pin, the reading position and, for the open file, the pane go with a deleted file. */
+function forgetDeleted(rel) {
   positions.delete(rel);
   savePositions();
   const pinAt = pins.indexOf(rel);
@@ -1875,8 +1992,6 @@ async function deleteFile(rel) {
     refreshModebar();
     showNotice('<p>Pick a file on the left.</p>');
   }
-
-  await loadTree();
 }
 
 function startRename(rel) {

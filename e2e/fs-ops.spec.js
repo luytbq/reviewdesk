@@ -208,6 +208,89 @@ test('deleting the open file empties the pane instead of announcing a deletion',
   await expect(page.locator('#doc .notice')).not.toContainText('was deleted');
 });
 
+const row = (page, rel) => page.locator(`#tree a.file[data-path="${rel}"]`);
+const selected = (page) => page.locator('#tree a.file.selected');
+
+test('ctrl-click selects several files and one confirmation deletes them all', async ({ page }) => {
+  for (const rel of ['subject.md', 'victim.md', 'mover.md']) await saveOnDisk(root, rel, `# ${rel}\n`);
+  await page.goto(base);
+  await expect(row(page, 'victim.md')).toHaveCount(1);
+
+  await row(page, 'subject.md').click({ modifiers: ['ControlOrMeta'] });
+  await row(page, 'victim.md').click({ modifiers: ['ControlOrMeta'] });
+  await row(page, 'mover.md').click({ modifiers: ['ControlOrMeta'] });
+  await row(page, 'mover.md').click({ modifiers: ['ControlOrMeta'] }); // a second ctrl-click takes it back out
+  await expect(selected(page)).toHaveCount(2);
+  // Selecting opened nothing, neither here nor in a new tab.
+  expect(page.url()).not.toMatch(/subject|victim|mover/);
+  expect(page.context().pages()).toHaveLength(1);
+
+  await row(page, 'victim.md').click({ button: 'right' });
+  await menuItem(page, 'Delete 2 files').click();
+  await expect(page.locator('#banner')).toContainText('subject.md, victim.md');
+  await page.locator('#banner button', { hasText: 'Delete' }).click();
+
+  await expect(row(page, 'subject.md')).toHaveCount(0);
+  await expect(row(page, 'victim.md')).toHaveCount(0);
+  await assert404(page, 'subject.md');
+  await assert404(page, 'victim.md');
+  await expect(row(page, 'mover.md')).toHaveCount(1);
+  expect(await fs.stat(path.join(root, 'mover.md'))).toBeTruthy();
+});
+
+test('shift-click selects the visible rows between the anchor and the row clicked', async ({ page }) => {
+  for (const rel of ['appeared.md', 'mover.md', 'subject.md']) await saveOnDisk(root, rel, `# ${rel}\n`);
+  await page.goto(base);
+  await expect(row(page, 'subject.md')).toHaveCount(1);
+
+  const rows = await page.locator('#tree > a.file').evaluateAll((links) => links.map((l) => l.dataset.path));
+  const from = rows.indexOf('appeared.md');
+  const to = rows.indexOf('subject.md');
+
+  await row(page, 'appeared.md').click({ modifiers: ['ControlOrMeta'] });
+  await row(page, 'subject.md').click({ modifiers: ['Shift'] });
+
+  // Root-level rows only: docs/ is closed, so its files are not in the range.
+  await expect(selected(page)).toHaveText(rows.slice(from, to + 1));
+  await expect(page.locator('#tree details a.file.selected')).toHaveCount(0);
+});
+
+test('right-clicking outside the selection drops it and acts on that row alone', async ({ page }) => {
+  for (const rel of ['subject.md', 'victim.md', 'mover.md']) await saveOnDisk(root, rel, `# ${rel}\n`);
+  await page.goto(base);
+  await expect(row(page, 'victim.md')).toHaveCount(1);
+
+  await row(page, 'subject.md').click({ modifiers: ['ControlOrMeta'] });
+  await row(page, 'mover.md').click({ modifiers: ['ControlOrMeta'] });
+  await row(page, 'mover.md').click({ button: 'right' });
+  await expect(menuItem(page, 'Delete 2 files')).toBeVisible();
+  await page.keyboard.press('Escape'); // closes the menu, keeps the selection
+  await expect(selected(page)).toHaveCount(2);
+
+  await row(page, 'victim.md').click({ button: 'right' });
+
+  await expect(selected(page)).toHaveCount(0);
+  await expect(menuItem(page, 'Rename')).toBeVisible();
+  await expect(page.locator('#ctx-menu button', { hasText: /files$/ })).toHaveCount(0);
+});
+
+test('a plain click or Escape clears the selection', async ({ page }) => {
+  for (const rel of ['subject.md', 'victim.md']) await saveOnDisk(root, rel, `# ${rel}\n`);
+  await page.goto(base);
+  await expect(row(page, 'victim.md')).toHaveCount(1);
+
+  await row(page, 'subject.md').click({ modifiers: ['ControlOrMeta'] });
+  await row(page, 'victim.md').click({ modifiers: ['ControlOrMeta'] });
+  await expect(selected(page)).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await expect(selected(page)).toHaveCount(0);
+
+  await row(page, 'subject.md').click({ modifiers: ['ControlOrMeta'] });
+  await row(page, 'victim.md').click();
+  await expect(selected(page)).toHaveCount(0);
+  await expect(page.locator('#doc h1')).toHaveText('victim.md');
+});
+
 test('new folder chains straight into a new file inside it', async ({ page }) => {
   await page.goto(base);
   await expect(files(page)).toHaveCount(4);

@@ -712,6 +712,11 @@ body {
   font-weight: 600;
 }
 
+#tree a.file.selected {
+  background-color: var(--accent-bg);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
 /*
  * A file that holds review comments carries a small amber dot at the end of its
  * row, the colour its cards use in the document. Under the pointer the dot gives

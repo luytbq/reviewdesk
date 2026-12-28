@@ -26,7 +26,11 @@ On the client the mirror is applyRelocated: the reading position, the pin, and -
 
 A save and a rename lock against a version; a delete does not. Deleting is "make it gone" whatever the contents now are, and the reader has already confirmed it in a banner, so demanding the on-disk version match would only turn a file that changed underneath into a confusing refusal. handleDelete is files only: it is a plain fs.rm, and a directory's EISDIR/EPERM is the fence, because the tree offers Delete on a file row alone.
 
-Deleting the open file is the one that bites: the watcher reports it as a deletion on that file's own stream, and announcing "this file was deleted" to the reader who just deleted it is absurd. So deleteFile closes the stream and nulls state.path before the event can land, and empties the pane. Pinned by an e2e test that deletes the open file and asserts the pane says "Pick a file", never "was deleted".
+Deleting the open file is the one that bites: the watcher reports it as a deletion on that file's own stream, and announcing "this file was deleted" to the reader who just deleted it is absurd. So forgetDeleted (shared by deleteFile and deleteFiles) closes the stream and nulls state.path before the event can land, and empties the pane. Pinned by an e2e test that deletes the open file and asserts the pane says "Pick a file", never "was deleted".
+
+### A selection never holds a file the reader cannot see
+
+Ctrl or Cmd-click toggles a file row into state.selected, shift-click takes every visible row between the anchor and the one clicked; a right-click on a selected row offers "Delete N files", which deletes one request at a time through the same DELETE /api/file (there is no bulk endpoint). renderTree drops any selected path the filter hides or that went away, and a range skips rows inside closed directories, because a bulk delete must touch only rows on screen. The file opened on arrival joins only through a shift range anchored on it, so it never rides along by accident. A right-click outside the selection, a plain click or Escape clears it, and under --read-only modified clicks keep the browser's own handling. Pinned in e2e/fs-ops.spec.js.
 
 ### New folder chains into a new file, because an empty directory is invisible
 
