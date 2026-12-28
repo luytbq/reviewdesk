@@ -3437,8 +3437,8 @@ function renderStoredComments(comments) {
     return [nodes[low], offset];
   };
 
-  const locate = ({ quote, location }) => {
-    const hint = Number(/^line (\d+)$/.exec(location)?.[1] ?? 1) - 1;
+  const locate = ({ quote, location, line }) => {
+    const hint = (Number.isInteger(line) ? line : Number(/^line (\d+)$/.exec(location)?.[1] ?? 1)) - 1;
     const pieces = quote.split(ELLIPSIS).map(squash);
     const [head, tail] = [pieces[0], pieces.at(-1)];
     if (head === '' || tail === '') return null;

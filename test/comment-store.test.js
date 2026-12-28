@@ -94,7 +94,7 @@ test('a comment is stored, listed with its document, counted at once, edited and
   assert.equal(status, 201);
   assert.equal(made.author, 'user');
   assert.equal(await fs.readFile(path.join(root, '.reviewdesk', '.gitignore'), 'utf8'), '*\n');
-  assert.deepEqual((await doc()).comments, [made]);
+  assert.deepEqual((await doc()).comments, [{ ...made, line: 2 }]); // line: where the page starts looking
   assert.equal((await call('GET', '/api/tree')).json.children.find((c) => c.name === 'd.csv').comments, 1);
 
   assert.equal((await call('PUT', `/api/comments/${made.id}`, { text: 'because' })).json.text, 'because');

@@ -17,6 +17,7 @@ const claimed = (type, name) => type.names.includes(name) || type.extensions.som
 export class FileTypeRegistry {
   #types = [];
   #renderers = new Map();
+  #locators = new Map();
   /** False only under --serve-secrets: a secret file is no document, whoever claims it. */
   blockSecrets = true;
 
@@ -27,6 +28,48 @@ export class FileTypeRegistry {
    */
   add(type) {
     this.#types.push(type);
+  }
+
+  /**
+   * How a type names a place in its file in the comment file, and back. The
+   * default is the source line; a diff names the line of the file it changes.
+   */
+  setLocator(id, locator) {
+    this.#locators.set(id, locator);
+  }
+
+  removeLocator(id) {
+    this.#locators.delete(id);
+  }
+
+  /** The location a comment made on 1-based source `line` records. */
+  locationOf(type, text, line) {
+    const own = this.#locators.get(type.id)?.location;
+    if (own) {
+      try {
+        const location = own({ text, line });
+        // A middle dot or a line break would split the heading the location goes into.
+        if (typeof location === 'string' && location !== '' && !/[·\p{Cc}]/u.test(location)) return location;
+      } catch {
+        // a locator that fails falls back to the line, which every type can take
+      }
+    }
+    return `line ${line}`;
+  }
+
+  /** The 1-based source line a location names, or null when it names none in `text`. */
+  lineOf(type, text, location) {
+    const own = this.#locators.get(type.id)?.line;
+    if (own) {
+      try {
+        const line = own({ text, location });
+        if (Number.isInteger(line) && line >= 1) return line;
+      } catch {
+        // as above
+      }
+    }
+    const plain = /^line (\d+)$/.exec(location);
+    return plain ? Number(plain[1]) : null;
   }
 
   setRenderer(id, render) {

@@ -1,0 +1,17 @@
+{
+  "name": "diff",
+  "displayName": "Diff",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "server": "./server.js",
+  "contributes": {
+    "fileTypes": [
+      {
+        "id": "diff.unified",
+        "title": "Diff",
+        "extensions": [".diff", ".patch"],
+        "style": "./diff.css"
+      }
+    ]
+  }
+}

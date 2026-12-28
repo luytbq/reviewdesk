@@ -36,7 +36,7 @@ async function start(t, files, tamper = () => {}) {
   return { root, base, json, put };
 }
 
-test('the shipped plugins open markdown, csv and text without any flag', async (t) => {
+test('the shipped plugins open markdown, csv, text and diffs without any flag', async (t) => {
   const { json, base } = await start(t, { 'a.md': '# A\n\n[d](d.csv) [t](t.dat)\n', 'd.csv': 'name,qty\nneedle,2\n', 't.dat': 'x' });
 
   const { children } = await json('/api/tree');
@@ -52,7 +52,7 @@ test('the shipped plugins open markdown, csv and text without any flag', async (
 
   assert.equal((await json('/api/search?q=needle')).results[0].path, 'd.csv');
   assert.equal((await fetch(`${base}/api/file?path=t.dat`)).status, 400);
-  assert.deepEqual((await json('/api/config')).fileTypes.map((f) => f.id), ['csv.table', 'markdown.document', 'text.source']);
+  assert.deepEqual((await json('/api/config')).fileTypes.map((f) => f.id), ['csv.table', 'diff.unified', 'markdown.document', 'text.source']);
 });
 
 test('a csv file saves through the same version lock', async (t) => {
@@ -87,6 +87,23 @@ test('the registry matches extensions in any case, names exactly, and the last c
   assert.equal(registry.match('x/makefile'), null);
   assert.equal(registry.match('x.tsv').id, 'b');
   assert.equal(registry.match('csv/readme'), null);
+});
+
+test("a type's locator names places, and one that would split the comment heading or fails falls back to the line", () => {
+  const registry = new FileTypeRegistry();
+  const type = { id: 'x.y', extensions: ['.x'], names: [] };
+  registry.add(type);
+  assert.equal(registry.locationOf(type, '', 4), 'line 4');
+  assert.equal(registry.lineOf(type, '', 'line 4'), 4);
+  const answers = ['f new side line 2', 'a · b', 'two\nlines', '', 7];
+  registry.setLocator('x.y', { location: () => answers.shift(), line: ({ location }) => (location === 'f new side line 2' ? 9 : null) });
+  assert.equal(registry.locationOf(type, '', 4), 'f new side line 2');
+  for (let i = 0; i < 4; i++) assert.equal(registry.locationOf(type, '', 4), 'line 4');
+  assert.equal(registry.lineOf(type, '', 'f new side line 2'), 9);
+  assert.equal(registry.lineOf(type, '', 'line 3'), 3);
+  registry.setLocator('x.y', { location: () => { throw new Error('x'); }, line: () => { throw new Error('x'); } });
+  assert.equal(registry.locationOf(type, '', 4), 'line 4');
+  assert.equal(registry.lineOf(type, '', 'line 3'), 3);
 });
 
 test('a manifest cannot claim files by wildcard or raise the size limit', () => {
@@ -165,5 +182,5 @@ test('a file type brings its stylesheet as a file of its plugin, read once at lo
 test('the shipped plugins load when the served directory holds the package', async () => {
   const root = await resolveRoot(path.join(import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname), '..'));
   const host = await loadPlugins([], { root, appVersion: APP_VERSION, host: '0.0.0.0' });
-  assert.deepEqual(host.shipped.map((p) => p.manifest.name), ['csv', 'markdown', 'text']);
+  assert.deepEqual(host.shipped.map((p) => p.manifest.name), ['csv', 'diff', 'markdown', 'text']);
 });

@@ -1,6 +1,6 @@
 /**
- * Where a comment's quote now stands in its document's source, as the line the
- * comment records. The page finds the passage in what it renders; this finds
+ * Where a quote now stands in its document's source, as a 1-based line, given
+ * the line it was last seen on. The page finds the passage in what it renders; this finds
  * it in the source, so the line hint in the comment file keeps up with a
  * document edited outside the page.
  *
@@ -13,11 +13,10 @@
 const ELLIPSIS = ' … ';
 const DROPPED = /[\s*_`~]/;
 
-export function anchorLine(source, comment) {
-  const hint = Number(/^line (\d+)$/.exec(comment.location)?.[1] ?? 0);
-  const head = comment.quote.split(ELLIPSIS)[0];
+export function anchorLine(source, { hint, quote }) {
+  const head = quote.split(ELLIPSIS)[0];
   const needle = [...head].filter((ch) => !DROPPED.test(ch)).join('');
-  if (needle === '' || hint === 0) return null;
+  if (needle === '' || !(hint >= 1)) return null;
 
   let squashed = '';
   const lineAt = [];

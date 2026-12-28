@@ -737,6 +737,17 @@ export async function loadPlugins(specs, {
           return disposable(() => pluginHost.fileTypes.removeRenderer(id));
         },
         claims: (rel) => pluginHost.fileTypes.match(rel) !== null,
+        /**
+         * How comments name a place in this type's files: location({ text, line })
+         * gives the string a comment made on 1-based source line records, and
+         * line({ text, location }) the source line it names, or null.
+         */
+        registerLocator(id, { location, line }) {
+          if (!manifest.contributes.fileTypes.some((t) => t.id === id)) throw new Error(`file type ${id} is not in the manifest`);
+          if (typeof location !== 'function' || typeof line !== 'function') throw new Error('a locator needs location and line functions');
+          pluginHost.fileTypes.setLocator(id, { location, line });
+          return disposable(() => pluginHost.fileTypes.removeLocator(id));
+        },
       }),
       ...(manifest.capabilities.some((c) => c.startsWith('comments.')) && { comments: commentsApi(manifest, plugin) }),
       log: Object.freeze(plugin.log),

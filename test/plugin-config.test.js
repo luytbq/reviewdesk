@@ -55,6 +55,7 @@ test('the configuration directory follows each platform, and REVIEWDESK_CONFIG_D
 const SHIPPED = [
   { name: 'claude', source: 'builtin:claude', enabled: false, options: {} },
   { name: 'csv', source: 'builtin:csv', enabled: true, options: {} },
+  { name: 'diff', source: 'builtin:diff', enabled: true, options: {} },
   { name: 'markdown', source: 'builtin:markdown', enabled: true, options: {} },
   { name: 'text', source: 'builtin:text', enabled: true, options: {} },
 ];
@@ -75,8 +76,8 @@ test('a plugin a newer package ships is added first, so a plugin the user listed
   await writePluginFile(config, [SHIPPED[1], mine]);
   const notes = [];
   await syncPluginFile(config, { stderr: (l) => notes.push(l) });
-  assert.deepEqual(await readPluginFile(config), [SHIPPED[0], SHIPPED[2], SHIPPED[3], SHIPPED[1], mine]);
-  assert.match(notes.join(''), /added claude, markdown, text, shipped with this reviewdesk/);
+  assert.deepEqual(await readPluginFile(config), [SHIPPED[0], SHIPPED[2], SHIPPED[3], SHIPPED[4], SHIPPED[1], mine]);
+  assert.match(notes.join(''), /added claude, diff, markdown, text, shipped with this reviewdesk/);
 });
 
 test('add installs a plugin enabled and last, by its manifest name and real folder, after showing what it declares', async (t) => {
@@ -114,7 +115,7 @@ test('enable and disable set a state rather than flip it, and a shipped plugin c
   assert.equal((await rdk('enable', 'claude')).code, 0);
   assert.match((await rdk('enable', 'claude')).out, /already enabled/);
   assert.equal((await rdk('disable', 'csv')).code, 0);
-  assert.deepEqual(await readPluginFile(config), [{ ...SHIPPED[0], enabled: true }, { ...SHIPPED[1], enabled: false }, SHIPPED[2], SHIPPED[3]]);
+  assert.deepEqual(await readPluginFile(config), [{ ...SHIPPED[0], enabled: true }, { ...SHIPPED[1], enabled: false }, SHIPPED[2], SHIPPED[3], SHIPPED[4]]);
   const removed = await rdk('remove', 'markdown');
   assert.equal(removed.code, 1);
   assert.match(removed.err, /cannot be removed; run rdk plugin disable markdown/);
@@ -155,7 +156,7 @@ test('a run loads the enabled plugins in file order, and the later of two that o
   const rdk = cli(config);
   await rdk('add', await csvPlugin(t, 'grid', 'GRID'));
   const after = await loadRun(t, config);
-  assert.deepEqual(after.host.shipped.map((p) => p.manifest.name), ['csv', 'markdown', 'text']);
+  assert.deepEqual(after.host.shipped.map((p) => p.manifest.name), ['csv', 'diff', 'markdown', 'text']);
   assert.deepEqual(after.host.plugins.map((p) => p.manifest.name), ['grid']);
   assert.equal(after.host.fileTypes.match('a.csv').id, 'grid.grid');
 
@@ -168,7 +169,7 @@ test('a run loads the enabled plugins in file order, and the later of two that o
   // and then turns csv off by hand
   await writePluginFile(config, [...entries, { ...csv, enabled: false }]);
   const off = await loadRun(t, config);
-  assert.deepEqual(off.host.shipped.map((p) => p.manifest.name), ['markdown', 'text']);
+  assert.deepEqual(off.host.shipped.map((p) => p.manifest.name), ['diff', 'markdown', 'text']);
   assert.equal(off.host.fileTypes.match('a.csv').id, 'grid.grid');
 });
 

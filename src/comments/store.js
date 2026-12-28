@@ -154,7 +154,7 @@ export class CommentStore {
   }
 
   /** `content` is the document as commented on; it is kept as a snapshot. */
-  async add(rel, { line, quote, text, content, author }) {
+  async add(rel, { location, quote, text, content, author }) {
     const version = await this.snapshot(content);
     return this.#update((docs) => {
       let doc = docs.find((d) => d.path === rel);
@@ -165,7 +165,7 @@ export class CommentStore {
       while (taken.has(id));
       const comment = {
         id,
-        location: `line ${line}`,
+        location,
         author,
         time: stamp(new Date()),
         version,
@@ -245,11 +245,11 @@ export class CommentStore {
    * The line hint follows the passage, so the next search starts where it now
    * is. Made while a document is served, so it is quiet.
    */
-  relocate(id, line) {
+  relocate(id, location) {
     return this.#update((docs) => {
       const comment = docs.flatMap((d) => d.comments).find((c) => c.id === id);
-      if (!comment || comment.location === `line ${line}`) return undefined;
-      comment.location = `line ${line}`;
+      if (!comment || comment.location === location) return undefined;
+      comment.location = location;
       return comment;
     }, { quiet: true });
   }

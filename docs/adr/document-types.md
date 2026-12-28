@@ -73,6 +73,16 @@ Why: markdown-it and highlight.js run on the server, and html with source lines 
 
 Security: the trust given to an outside renderer; see security.md, Plugins.
 
+## A file type names the places its comments are on
+
+Status: Accepted
+
+A comment records where it is as a location string (comments.md). By default that is "line N", the source line. A file type may register a locator with api.fileTypes.registerLocator(id, { location({ text, line }), line({ text, location }) }): the first gives the location a comment made on a 1-based source line records, the second the source line a location names in the current text, or null. The core calls the locator when a comment is added, when it re-anchors comments as it serves a document, and when it finds a comment's passage in a snapshot. A location holding a middle dot or a control character, a locator that throws, or one that names no line all fall back to the source line. With every comment the file route sends the source line it was anchored to, so the page starts its own search there whatever the location says.
+
+Why: a diff's own line numbers mean nothing to the reader or to Claude, who needs the line of the file the diff changes; and that line stays the same when the patch gains lines above it, where the diff line does not.
+
+Consequences: the diff plugin writes "<file> new side line N" or "<file> old side line N"; a header or a commit message line keeps "line N".
+
 ## A file type brings its look as a stylesheet held to the document
 
 Status: Accepted
@@ -105,7 +115,7 @@ Status: Accepted
 
 Why: these are the files Claude produces most, and they need nothing beyond the two dependencies already in use.
 
-markdown, csv and text are built; diff and media are not yet. text also claims .svg, which security.md keeps to its source like .html. Its lines are one block each, so a selection over several lines names its first and last line and the card goes under the last; the line number is a pseudo-element, never copied with the code. Past 1 MiB a file is shown without highlighting, with a note.
+markdown, csv, text and diff are built; media is not yet. text also claims .svg, which security.md keeps to its source like .html. Its lines are one block each, so a selection over several lines names its first and last line and the card goes under the last; the line number is a pseudo-element, never copied with the code. Past 1 MiB a file is shown without highlighting, with a note. diff reads git's patches and diff -u output, a hunk's counts deciding where it ends; each file is a section headed by its path (and in the outline), each source line a row with both sides' numbers drawn by css, and the + and - kept as text so a copied selection is still a piece of the diff. A patch is never editable.
 
 Consequences: docx, xlsx and drawio come later, each as its own file type plugin. A diff between two git revisions comes later through a source plugin.
 

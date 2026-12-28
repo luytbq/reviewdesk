@@ -533,7 +533,7 @@ test('a plugin reads and resolves comments only through the capabilities it decl
   assert.equal(reader.comments.resolve, undefined);
 
   const { host, api } = await load(['comments.read', 'comments.resolve']);
-  const made = await host.comments.add('a.md', { line: 1, quote: 'A', text: 'why?', content: '# A\n', author: 'user' });
+  const made = await host.comments.add('a.md', { location: 'line 1', quote: 'A', text: 'why?', content: '# A\n', author: 'user' });
   let changes = 0;
   api.comments.onDidChange(() => changes++);
   const handled = await api.comments.resolve(made.id, { outcome: 'fixed', note: 'done', handler: 'user' });

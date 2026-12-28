@@ -54,7 +54,7 @@ async function start(t) {
 test('a comment the clone brought along is never due; one made while the plugin runs is', async (t) => {
   const { host, lines, route, settle } = await start(t);
   assert.equal((await route(host, 'GET', 'status')()).pendingComments, 0);
-  await host.comments.add('a.md', { line: 3, quote: 'some text', text: 'shorter', content: '# A\n\nsome text\n', author: 'user' });
+  await host.comments.add('a.md', { location: 'line 3', quote: 'some text', text: 'shorter', content: '# A\n\nsome text\n', author: 'user' });
   await settle();
   assert.equal((await route(host, 'GET', 'status')()).pendingComments, 1);
   // the dock counts it in the CLI from this line, since it cannot read the comment file
@@ -63,7 +63,7 @@ test('a comment the clone brought along is never due; one made while the plugin 
 
 test('sending hands the dock only the due comments, and they stop being due once the dock says Claude took them', async (t) => {
   const { root, host, dock, beat, lines, route, settle, load } = await start(t);
-  const made = await host.comments.add('a.md', { line: 3, quote: 'some text', text: 'shorter', content: '# A\n\nsome text\n', author: 'user' });
+  const made = await host.comments.add('a.md', { location: 'line 3', quote: 'some text', text: 'shorter', content: '# A\n\nsome text\n', author: 'user' });
   await settle();
 
   const { id } = await route(host, 'POST', 'send-comments')({ body: { text: ' and then commit ' } });
@@ -85,7 +85,7 @@ test('sending hands the dock only the due comments, and they stop being due once
 
 test('Claude resolves only a comment it was sent, as claude, and a reopen makes it due again', async (t) => {
   const { host, dock, beat, lines, route, settle } = await start(t);
-  const made = await host.comments.add('a.md', { line: 3, quote: 'some text', text: 'shorter', content: '# A\n\nsome text\n', author: 'user' });
+  const made = await host.comments.add('a.md', { location: 'line 3', quote: 'some text', text: 'shorter', content: '# A\n\nsome text\n', author: 'user' });
   await settle();
   const { id } = await route(host, 'POST', 'send-comments')({ body: {} });
   dock.requests.push({ id, type: 'send-comments', result: 'accepted' });
@@ -114,7 +114,7 @@ test('Claude resolves only a comment it was sent, as claude, and a reopen makes 
 
 test('a send the engine dropped leaves its comments due', async (t) => {
   const { host, dock, beat, route, settle } = await start(t);
-  await host.comments.add('a.md', { line: 3, quote: 'some text', text: 'shorter', content: '# A\n\nsome text\n', author: 'user' });
+  await host.comments.add('a.md', { location: 'line 3', quote: 'some text', text: 'shorter', content: '# A\n\nsome text\n', author: 'user' });
   await settle();
   const { id } = await route(host, 'POST', 'send-comments')({ body: {} });
   dock.requests.push({ id, type: 'send-comments', result: 'dropped', reason: 'busy' });

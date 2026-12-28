@@ -1,0 +1,95 @@
+/* Each row is one line of the diff. The two line numbers are pseudo-elements,
+   drawn from data attributes, so they are never selected or copied; the + and -
+   are text, so a copied selection is still a piece of the diff. */
+.diff-view {
+  font-family: var(--rd-font-mono);
+  font-size: 13px;
+}
+
+.diff-view .diff-file {
+  margin-bottom: var(--rd-space-4);
+  border: 1px solid var(--rd-border);
+  border-radius: var(--rd-radius);
+  overflow: hidden;
+}
+
+.diff-view .diff-path {
+  margin: 0;
+  padding: var(--rd-space-2) var(--rd-space-3);
+  border-bottom: 1px solid var(--rd-border);
+  background: var(--rd-bg-pane);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.diff-view .diff-what {
+  color: var(--rd-fg-muted);
+  font-weight: normal;
+}
+
+.diff-view .diff-row {
+  display: grid;
+  grid-template-columns: 3.5em 3.5em 1fr;
+  min-height: 1lh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff-view .diff-row::before,
+.diff-view .diff-row::after {
+  padding-right: var(--rd-space-2);
+  color: var(--rd-fg-muted);
+  text-align: right;
+  user-select: none;
+}
+
+.diff-view .diff-row::before {
+  content: attr(data-old);
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.diff-view .diff-row::after {
+  content: attr(data-new);
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.diff-view .diff-code {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.diff-view .diff-head,
+.diff-view .diff-meta,
+.diff-view .diff-hunk {
+  display: block;
+  padding-left: 7em;
+  color: var(--rd-fg-muted);
+}
+
+.diff-view .diff-head {
+  display: none;
+}
+
+.diff-view .diff-hunk {
+  background: var(--rd-accent-bg);
+}
+
+.diff-view .diff-add {
+  background: color-mix(in srgb, var(--rd-ok) 14%, transparent);
+}
+
+.diff-view .diff-del {
+  background: color-mix(in srgb, var(--rd-critical) 14%, transparent);
+}
+
+.diff-view .diff-note {
+  color: var(--rd-fg-muted);
+}
+
+.diff-view .rd-comment {
+  margin: var(--rd-space-1) var(--rd-space-2) var(--rd-space-2) 7em;
+  font-family: var(--rd-font-ui);
+  white-space: normal;
+}

@@ -353,7 +353,7 @@ export function createApp({
       hasMermaid,
       type: type.id,
       editable: type.editable,
-      ...(await storedComments(relOf(abs), buf.toString('utf8'))),
+      ...(await storedComments(relOf(abs), buf.toString('utf8'), type)),
       mtime: stat.mtimeMs,
       version: versionOf(buf),
     });
@@ -363,26 +363,36 @@ export function createApp({
    * The document's comments, each line hint moved to where its quote now
    * stands in `text` and written back, unless the server is read-only.
    */
-  async function storedComments(rel, text) {
+  async function storedComments(rel, text, type) {
     try {
       const list = await comments.list(rel);
       for (const comment of list) {
-        const line = anchorLine(text, comment);
-        if (line === null || comment.location === `line ${line}`) continue;
-        comment.location = `line ${line}`;
-        if (!readOnly) await comments.relocate(comment.id, line).catch(() => {});
+        // line is the source line the page starts its own search from.
+        const hint = fileTypes.lineOf(type, text, comment.location);
+        const line = anchorLine(text, { hint, quote: comment.quote });
+        comment.line = line ?? hint;
+        if (line === null) continue;
+        const location = fileTypes.locationOf(type, text, line);
+        if (comment.location === location) continue;
+        comment.location = location;
+        if (!readOnly) await comments.relocate(comment.id, location).catch(() => {});
       }
       for (const comment of list) {
         if (comment.status !== 'fixed') continue;
         const before = await comments.readSnapshot(comment.version);
         const after = await comments.readSnapshot(comment.replies.at(-1)?.version);
-        if (before !== null && after !== null) comment.unchanged = passageChange(before, after, comment).unchanged;
+        if (before !== null && after !== null) comment.unchanged = passageChange(before, after, passageOf(type, before, comment)).unchanged;
       }
       return { comments: list };
     } catch (err) {
       // The document itself is fine, so it still opens.
       return { comments: [], commentsError: commentProblem(err) };
     }
+  }
+
+  /** Where a comment's passage stands in `before`, the snapshot it was made against. */
+  function passageOf(type, before, comment) {
+    return { line: type ? fileTypes.lineOf(type, before, comment.location) : null, quote: comment.quote };
   }
 
   function commentProblem(err) {
@@ -432,11 +442,13 @@ export function createApp({
       // The page knows the block; the line the quote itself starts on is what
       // finds it again. A document that changed since the page rendered it is
       // fine as long as the quote is still in it.
-      const exact = anchorLine(content.toString('utf8'), { location: `line ${line}`, quote });
+      const text = content.toString('utf8');
+      const exact = anchorLine(text, { hint: line, quote });
       if (exact === null && versionOf(content) !== version) {
         return sendJson(res, 409, { error: 'conflict', message: PASSAGE_GONE });
       }
-      change = () => comments.add(relOf(abs), { line: exact ?? line, quote, text: body.text, content, author: 'user' });
+      const location = fileTypes.locationOf(fileTypes.match(rel), text, exact ?? line);
+      change = () => comments.add(relOf(abs), { location, quote, text: body.text, content, author: 'user' });
     } else if (action === 'edit') {
       if (!hasText) return sendText(res, 400, 'Expected a text');
       change = () => comments.edit(id, body.text);
@@ -496,7 +508,7 @@ export function createApp({
     const last = comment.replies.at(-1);
     const after = last ? await comments.readSnapshot(last.version) : (await documentContent(found.path))?.toString('utf8') ?? null;
     if (before === null || after === null) return sendJson(res, 200, { available: false });
-    sendJson(res, 200, { available: true, ...passageChange(before, after, comment) });
+    sendJson(res, 200, { available: true, ...passageChange(before, after, passageOf(fileTypes.match(found.path), before, comment)) });
   }
 
   /** The document exactly as it sits on disk: frontmatter, HTML comments, all of it. */
