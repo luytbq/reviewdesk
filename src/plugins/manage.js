@@ -35,46 +35,69 @@ const builtinName = (source) => (source.startsWith(BUILTIN) ? source.slice(BUILT
 export const entryDir = (entry) => (builtinName(entry.source) ? path.join(SHIPPED_DIR, builtinName(entry.source)) : entry.source);
 
 /**
- * What a run loads. Each enabled entry becomes a spec; a shipped file type
- * plugin is loaded by the loader unless the file disables it. --plugin-opt
- * applies to an enabled plugin and overrides the option kept in the file.
- * Never throws for a bad file: the run goes on with the shipped file types and
- * says why, unless a required plugin is then missing.
+ * The plugin file as rdk reads it, made explicit first: when it is missing,
+ * it is written with every plugin of the package, and a plugin a newer
+ * package ships is added to it, each in the state it ships in (file types
+ * enabled, the rest disabled). A new one goes first, so a plugin the user
+ * listed after it keeps opening the files both claim. Throws when the file
+ * cannot be read, and then writes nothing over it.
+ */
+export async function syncPluginFile(dir, { checkPermissions, stderr = (line) => process.stderr.write(line) } = {}) {
+  const file = path.join(dir, PLUGIN_FILE);
+  const entries = await readPluginFile(dir, { checkPermissions });
+  const isNew = !fs.existsSync(file);
+  const missing = (await listShipped()).filter((s) => !entries.some((e) => e.name === s.name));
+  if (!isNew && missing.length === 0) return entries;
+  const added = missing.map((s) => ({ name: s.name, source: `${BUILTIN}${s.name}`, enabled: s.isFileType, options: {} }));
+  const all = [...added, ...entries];
+  await writePluginFile(dir, all, { checkPermissions });
+  stderr(isNew ? `Wrote ${file}, listing the plugins shipped with reviewdesk.\n` : `${file}: added ${added.map((e) => e.name).join(', ')}, shipped with this reviewdesk.\n`);
+  return all;
+}
+
+/**
+ * What a run loads: every enabled entry, in file order, which is the order
+ * the plugins claim files in (the later claim wins). --plugin-opt applies to
+ * an enabled plugin and overrides the option kept in the file. Never throws
+ * for a bad file: the run goes on with the shipped file types as they ship
+ * and says why, unless a required plugin is then missing.
  */
 export async function planRun({ dir = configDir(), noPlugins = false, require = [], cliOptions = {}, checkPermissions, stderr = (line) => process.stderr.write(line) }) {
-  const plan = { specs: [], disabledShipped: [], fatal: null };
+  const plan = { specs: [], includeShipped: true, fatal: null };
   if (noPlugins) {
     if (require.length > 0) plan.fatal = '--require-plugin and --no-plugins cannot go together';
     return plan;
   }
-  let entries = [];
+  let entries = null;
   try {
-    entries = await readPluginFile(dir, { checkPermissions });
+    entries = await syncPluginFile(dir, { checkPermissions, stderr });
   } catch (err) {
     stderr(`${err.message}\n`);
   }
   const shipped = await listShipped();
   const fileTypes = new Set(shipped.filter((s) => s.isFileType).map((s) => s.name));
-  for (const entry of entries) {
-    if (fileTypes.has(builtinName(entry.source))) {
-      if (!entry.enabled) plan.disabledShipped.push(entry.name);
-      continue;
+  if (entries !== null) {
+    plan.includeShipped = false;
+    for (const entry of entries) {
+      if (!entry.enabled) continue;
+      const builtin = builtinName(entry.source);
+      plan.specs.push({
+        dir: entryDir(entry),
+        options: { ...entry.options, ...(cliOptions[entry.name] ?? {}) },
+        // a file type plugin of the package failing is reviewdesk's own bug, not something to skip quietly
+        required: require.includes(entry.name) || fileTypes.has(builtin),
+        packaged: builtin !== null,
+        shipped: fileTypes.has(builtin),
+      });
     }
-    if (!entry.enabled) continue;
-    plan.specs.push({
-      dir: entryDir(entry),
-      options: { ...entry.options, ...(cliOptions[entry.name] ?? {}) },
-      required: require.includes(entry.name),
-      packaged: Boolean(builtinName(entry.source)),
-    });
   }
-  const enabled = new Set([...entries.filter((e) => e.enabled).map((e) => e.name), ...[...fileTypes].filter((n) => !plan.disabledShipped.includes(n))]);
+  const enabled = new Set(entries === null ? fileTypes : entries.filter((e) => e.enabled).map((e) => e.name));
   for (const name of Object.keys(cliOptions)) {
     if (!enabled.has(name)) stderr(`--plugin-opt ${name}.*: plugin ${name} is not enabled, ignored\n`);
   }
   for (const name of require) {
     if (enabled.has(name)) continue;
-    const isKnown = entries.some((e) => e.name === name) || shipped.some((s) => s.name === name);
+    const isKnown = (entries ?? []).some((e) => e.name === name) || shipped.some((s) => s.name === name);
     plan.fatal = isKnown
       ? `plugin ${name}: not enabled; run rdk plugin enable ${name}`
       : `plugin ${name}: not installed; run rdk plugin add <its folder>`;
@@ -136,17 +159,32 @@ function one(rest, what) {
   return rest[0];
 }
 
-/** The file's entry for a name and the shipped plugin of that name, either of which may be missing. */
+/** The synced file's entries, and the one of this name or null. */
 async function lookup(ctx, name) {
-  const entries = await readPluginFile(ctx.dir, { checkPermissions: ctx.checkPermissions });
-  const shipped = (await listShipped()).find((s) => s.name === name) ?? null;
-  return { entries, entry: entries.find((e) => e.name === name) ?? null, shipped };
+  const entries = await syncPluginFile(ctx.dir, { checkPermissions: ctx.checkPermissions, stderr: ctx.stderr });
+  return { entries, entry: entries.find((e) => e.name === name) ?? null };
+}
+
+async function save(ctx, entries) {
+  await writePluginFile(ctx.dir, entries, { checkPermissions: ctx.checkPermissions });
 }
 
 const notFound = (name) => new CommandError(`no plugin named ${name}; install one with rdk plugin add <its folder>`);
 
-const inspect = (ctx, dir, isShipped) =>
-  inspectPlugin(dir, { appVersion: ctx.appVersion, checkPermissions: ctx.checkPermissions, isShipped, warn: (n, m) => ctx.stderr(`plugin ${n}: warning: ${m}\n`) });
+async function found(ctx, name) {
+  const got = await lookup(ctx, name);
+  if (!got.entry) throw notFound(name);
+  return got;
+}
+
+const inspectEntry = (ctx, entry) =>
+  inspectPlugin(entryDir(entry), {
+    appVersion: ctx.appVersion,
+    checkPermissions: ctx.checkPermissions,
+    // a plugin of the package is trusted as the package is
+    isShipped: builtinName(entry.source) !== null,
+    warn: (n, m) => ctx.stderr(`plugin ${n}: warning: ${m}\n`),
+  });
 
 function describe(ctx, { manifest, realDir }, source) {
   const { say } = ctx;
@@ -165,34 +203,30 @@ function describe(ctx, { manifest, realDir }, source) {
   if (manifest.server) say('  Its server module runs inside reviewdesk with every right reviewdesk has.');
 }
 
+/** In file order, which is the order plugins claim files in: the later claim wins. */
 async function list(ctx, rest) {
   const json = rest.includes('--json');
   if (rest.some((a) => a !== '--json')) throw new UsageError('rdk plugin list takes only --json');
-  const entries = await readPluginFile(ctx.dir, { checkPermissions: ctx.checkPermissions });
-  const shipped = await listShipped();
+  const { entries } = await lookup(ctx, null);
+  const fileTypes = new Set((await listShipped()).filter((s) => s.isFileType).map((s) => s.name));
   const rows = [];
-  const seen = new Set();
-  const row = async (name, source, enabled, isShipped, isFileType, options) => {
-    seen.add(name);
-    const r = { name, version: null, source, enabled, shipped: isShipped, fileType: isFileType, status: 'ok', missingOptions: [], error: null };
+  for (const e of entries) {
+    const builtin = builtinName(e.source);
+    const r = { name: e.name, version: null, source: e.source, enabled: e.enabled, shipped: builtin !== null, fileType: fileTypes.has(builtin), opens: [], status: 'ok', missingOptions: [], error: null };
     try {
-      const found = await inspect({ ...ctx, stderr: () => {} }, isShipped ? path.join(SHIPPED_DIR, name) : source, isShipped);
-      r.version = found.manifest.version;
-      if (found.manifest.name !== name) throw new PluginLoadError(name, `its manifest now names it ${found.manifest.name}`);
-      r.missingOptions = missingOptions(found.manifest, options);
+      const { manifest } = await inspectEntry({ ...ctx, stderr: () => {} }, e);
+      r.version = manifest.version;
+      r.fileType = manifest.contributes.fileTypes.length > 0;
+      r.opens = manifest.contributes.fileTypes.flatMap((t) => [...t.extensions, ...t.names]);
+      if (manifest.name !== e.name) throw new PluginLoadError(e.name, `its manifest names it ${manifest.name}`);
+      r.missingOptions = missingOptions(manifest, e.options);
       if (r.missingOptions.length > 0) r.status = 'needs-options';
     } catch (err) {
       r.status = 'error';
       r.error = err.message;
     }
     rows.push(r);
-  };
-  for (const e of entries) {
-    const s = shipped.find((x) => x.name === builtinName(e.source));
-    await row(e.name, e.source, e.enabled, Boolean(s), Boolean(s?.isFileType), e.options);
   }
-  for (const s of shipped) if (!seen.has(s.name)) await row(s.name, `${BUILTIN}${s.name}`, s.isFileType, true, s.isFileType, {});
-  rows.sort((a, b) => (a.name < b.name ? -1 : 1));
 
   if (json) {
     ctx.say(JSON.stringify(rows));
@@ -205,84 +239,63 @@ async function list(ctx, rest) {
       r.status === 'error' ? r.error
         : r.status === 'needs-options' ? `loads when given ${r.missingOptions.join(', ')} (--plugin-opt ${r.name}.${r.missingOptions[0]}=...)`
           : 'loads';
-    ctx.say(`${r.name.padEnd(width)}  ${(r.version ?? '?').padEnd(7)}  ${(r.enabled ? 'enabled' : 'disabled').padEnd(8)}  ${r.source.padEnd(sourceWidth)}  ${state}`);
+    const opens = r.opens.length > 0 ? `  opens ${r.opens.join(' ')}` : '';
+    ctx.say(`${r.name.padEnd(width)}  ${(r.version ?? '?').padEnd(7)}  ${(r.enabled ? 'enabled' : 'disabled').padEnd(8)}  ${r.source.padEnd(sourceWidth)}  ${state}${opens}`);
   }
-  const file = path.join(ctx.dir, PLUGIN_FILE);
-  // Until the first add, enable, disable or set, every plugin is as it ships and there is no file.
-  ctx.say(`\n${file}${fs.existsSync(file) ? '' : ' (not written yet: every plugin is as it ships)'}`);
+  ctx.say(`\n${path.join(ctx.dir, PLUGIN_FILE)}: edit enabled there or run rdk plugin enable/disable; when two plugins open the same files, the one listed later wins.`);
   return 0;
 }
 
 async function add(ctx, target) {
-  const found = await inspect(ctx, target, false);
-  const { name } = found.manifest;
-  const { entries, entry, shipped } = await lookup(ctx, name);
-  if (shipped) {
-    if (found.realDir === path.join(SHIPPED_DIR, name) || path.dirname(found.realDir) === SHIPPED_DIR) {
-      throw new CommandError(`plugin ${name} ships with reviewdesk; run rdk plugin enable ${name}`);
-    }
+  const got = await inspectPlugin(target, { appVersion: ctx.appVersion, checkPermissions: ctx.checkPermissions, warn: (n, m) => ctx.stderr(`plugin ${n}: warning: ${m}\n`) });
+  const { name } = got.manifest;
+  const { entries, entry } = await lookup(ctx, name);
+  if ((await listShipped()).some((s) => s.name === name)) {
+    if (path.dirname(got.realDir) === SHIPPED_DIR) throw new CommandError(`plugin ${name} ships with reviewdesk; run rdk plugin enable ${name}`);
     throw new CommandError(`plugin ${name}: this name belongs to a plugin shipped with reviewdesk`);
   }
   if (entry) throw new CommandError(`plugin ${name} is already installed from ${entry.source}; remove it first`);
-  describe(ctx, found, found.realDir);
-  entries.push({ name, source: found.realDir, enabled: true, options: {} });
-  await writePluginFile(ctx.dir, entries, { checkPermissions: ctx.checkPermissions });
+  describe(ctx, got, got.realDir);
+  // last, so its file types win over every plugin already listed
+  entries.push({ name, source: got.realDir, enabled: true, options: {} });
+  await save(ctx, entries);
   ctx.say(`\nInstalled and enabled ${name}.`);
   return 0;
 }
 
 async function remove(ctx, name) {
-  const { entries, entry, shipped } = await lookup(ctx, name);
-  if (!entry) {
-    if (shipped) throw new CommandError(`plugin ${name} ships with reviewdesk and cannot be removed; run rdk plugin disable ${name}`);
-    throw notFound(name);
+  const { entries, entry } = await found(ctx, name);
+  if (builtinName(entry.source) !== null) {
+    throw new CommandError(`plugin ${name} ships with reviewdesk and cannot be removed; run rdk plugin disable ${name}`);
   }
-  await writePluginFile(ctx.dir, entries.filter((e) => e !== entry), { checkPermissions: ctx.checkPermissions });
-  ctx.say(shipped ? `Removed ${name}'s entry; it is back to how reviewdesk ships it.` : `Removed ${name}. Its folder ${entry.source} is left as it is.`);
+  await save(ctx, entries.filter((e) => e !== entry));
+  ctx.say(`Removed ${name}. Its folder ${entry.source} is left as it is.`);
   return 0;
 }
 
 async function setEnabled(ctx, name, enabled) {
-  const { entries, entry, shipped } = await lookup(ctx, name);
-  if (!entry && !shipped) throw notFound(name);
-  const source = entry?.source ?? `${BUILTIN}${name}`;
-  const isOn = entry ? entry.enabled : Boolean(shipped?.isFileType);
+  const { entries, entry } = await found(ctx, name);
   if (enabled) {
     // shown before it is written, so the user sees what code they just allowed to run
-    const found = await inspect(ctx, entry ? entryDir(entry) : shipped.dir, Boolean(shipped));
-    describe(ctx, found, source);
+    describe(ctx, await inspectEntry(ctx, entry), entry.source);
     ctx.say();
   }
-  if (isOn === enabled) {
+  if (entry.enabled === enabled) {
     ctx.say(`${name} is already ${enabled ? 'enabled' : 'disabled'}.`);
     return 0;
   }
-  if (entry) entry.enabled = enabled;
-  else entries.push({ name, source, enabled, options: {} });
-  await writePluginFile(ctx.dir, entries, { checkPermissions: ctx.checkPermissions });
+  entry.enabled = enabled;
+  await save(ctx, entries);
   ctx.say(`${enabled ? 'Enabled' : 'Disabled'} ${name}.`);
   return 0;
 }
 
 async function info(ctx, name) {
-  const { entry, shipped } = await lookup(ctx, name);
-  if (!entry && !shipped) throw notFound(name);
-  const found = await inspect(ctx, entry ? entryDir(entry) : shipped.dir, Boolean(shipped));
-  describe(ctx, found, entry?.source ?? `${BUILTIN}${name}`);
-  const enabled = entry ? entry.enabled : Boolean(shipped?.isFileType);
-  ctx.say(`  ${enabled ? 'enabled' : 'disabled'}`);
-  for (const [key, value] of Object.entries(entry?.options ?? {})) ctx.say(`  option ${key}=${value}`);
+  const { entry } = await found(ctx, name);
+  describe(ctx, await inspectEntry(ctx, entry), entry.source);
+  ctx.say(`  ${entry.enabled ? 'enabled' : 'disabled'}`);
+  for (const [key, value] of Object.entries(entry.options)) ctx.say(`  option ${key}=${value}`);
   return 0;
-}
-
-/** The entry a kept option goes into; a shipped plugin gets one, in the state it ships in. */
-async function entryFor(ctx, name) {
-  const found = await lookup(ctx, name);
-  if (found.entry) return found;
-  if (!found.shipped) throw notFound(name);
-  const entry = { name, source: `${BUILTIN}${name}`, enabled: found.shipped.isFileType, options: {} };
-  found.entries.push(entry);
-  return { ...found, entry };
 }
 
 async function setOption(ctx, rest) {
@@ -291,9 +304,9 @@ async function setOption(ctx, rest) {
   const at = pair.indexOf('=');
   const key = at === -1 ? '' : pair.slice(0, at);
   if (!OPTION_KEY_RE.test(key)) throw new UsageError(`expected <key>=<value>, the key 1 to 64 of A-Z a-z 0-9 _ . -: ${pair}`);
-  const { entries, entry } = await entryFor(ctx, name);
+  const { entries, entry } = await found(ctx, name);
   entry.options[key] = pair.slice(at + 1);
-  await writePluginFile(ctx.dir, entries, { checkPermissions: ctx.checkPermissions });
+  await save(ctx, entries);
   ctx.say(`Set ${name}.${key}.`);
   return 0;
 }
@@ -301,14 +314,13 @@ async function setOption(ctx, rest) {
 async function unsetOption(ctx, rest) {
   if (rest.length !== 2) throw new UsageError('expected rdk plugin unset <name> <key>');
   const [name, key] = rest;
-  const { entries, entry, shipped } = await lookup(ctx, name);
-  if (!entry && !shipped) throw notFound(name);
-  if (!entry || !Object.hasOwn(entry.options, key)) {
+  const { entries, entry } = await found(ctx, name);
+  if (!Object.hasOwn(entry.options, key)) {
     ctx.say(`${name} has no option ${key}.`);
     return 0;
   }
   delete entry.options[key];
-  await writePluginFile(ctx.dir, entries, { checkPermissions: ctx.checkPermissions });
+  await save(ctx, entries);
   ctx.say(`Unset ${name}.${key}.`);
   return 0;
 }

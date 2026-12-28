@@ -509,8 +509,10 @@ export async function inspectPlugin(dir, { appVersion, warn = () => {}, checkPer
 export const missingOptions = (manifest, given) => manifest.options.filter((o) => o.required && !Object.hasOwn(given, o.key)).map((o) => o.key);
 
 /**
- * Load the shipped file type plugins, then every spec in order. Activation
- * runs before the server listens, so no page ever sees a plugin half started.
+ * Load every spec in order, after the shipped file type plugins unless the
+ * caller lists those itself (includeShipped false, as the plugin file does).
+ * Activation runs before the server listens, so no page ever sees a plugin
+ * half started. When two plugins claim the same file, the later one opens it.
  *
  * A spec marked required refuses the whole start on its first problem: a host
  * relies on its plugin, and a reviewdesk that silently ran without it would
@@ -519,10 +521,10 @@ export const missingOptions = (manifest, given) => manifest.options.filter((o) =
  * lacks a required option is left out with a note, which is no failure: the
  * Claude plugin stays enabled and runs only when its host passes the status file.
  *
- * specs: [{ dir, options, required, packaged }], required true when not given;
- * packaged marks a plugin of the package that is not a file type, such as claude.
+ * specs: [{ dir, options, required, packaged, shipped }], required true when
+ * not given; packaged marks any plugin of the package, shipped one of its file
+ * type plugins, which serves nothing and is kept in host.shipped.
  * options maps plugin name to { key: value }, on top of each spec's own.
- * disabledShipped names shipped file type plugins the user turned off.
  */
 export async function loadPlugins(specs, {
   root,
@@ -533,7 +535,7 @@ export async function loadPlugins(specs, {
   readOnly = false,
   mount = '',
   options = {},
-  disabledShipped = [],
+  includeShipped = true,
   notify = (line) => stdoutWrite(line),
   stderr = (line) => process.stderr.write(line),
   checkPermissions = process.platform !== 'win32',
@@ -544,10 +546,11 @@ export async function loadPlugins(specs, {
   const hasPassword = password !== null && password !== undefined;
   const shippedNames = new Set((await listShipped()).map((s) => s.name));
 
-  const shippedSpecs = (await listShipped())
-    .filter((s) => s.isFileType && !disabledShipped.includes(s.name))
-    .map(({ dir }) => ({ dir, shipped: true, required: true }));
-  for (const spec of [...shippedSpecs, ...specs.map(({ dir, options: own, required = true, packaged = false }) => ({ dir, options: own, required, packaged }))]) {
+  const shippedSpecs = includeShipped
+    ? (await listShipped()).filter((s) => s.isFileType).map(({ dir }) => ({ dir, shipped: true, required: true }))
+    : [];
+  const given = specs.map(({ dir, options: own, required = true, packaged = false, shipped = false }) => ({ dir, options: own, required, packaged, shipped }));
+  for (const spec of [...shippedSpecs, ...given]) {
     const plugin = { manifest: null, subscriptions: [] };
     try {
       if (!(await loadOne(spec, plugin))) continue;
@@ -587,10 +590,6 @@ export async function loadPlugins(specs, {
       fail('this name belongs to a plugin shipped with reviewdesk');
     }
     if (pluginHost.plugins.some((p) => p.manifest.name === name)) fail('two plugins share this name');
-    if (!shipped && manifest.contributes.fileTypes.length > 0) {
-      warn(name, 'file types are only supported in plugins shipped with reviewdesk, they are ignored');
-      manifest.contributes.fileTypes = [];
-    }
     if (!shipped && manifest.exposure === 'local' && !loopback) {
       fail('exposure is local: reviewdesk must bind 127.0.0.1, ::1 or localhost, without --allow-host');
     }
@@ -666,16 +665,14 @@ export async function loadPlugins(specs, {
         },
       }),
       files: Object.freeze({ resolve: (rel) => safeResolve(root, rel) }),
-      ...(shipped && {
-        fileTypes: Object.freeze({
-          registerRenderer(id, render) {
-            if (!manifest.contributes.fileTypes.some((t) => t.id === id)) throw new Error(`file type ${id} is not in the manifest`);
-            if (typeof render !== 'function') throw new Error('a renderer must be a function');
-            pluginHost.fileTypes.setRenderer(id, render);
-            return disposable(() => pluginHost.fileTypes.removeRenderer(id));
-          },
-          claims: (rel) => pluginHost.fileTypes.match(rel) !== null,
-        }),
+      fileTypes: Object.freeze({
+        registerRenderer(id, render) {
+          if (!manifest.contributes.fileTypes.some((t) => t.id === id)) throw new Error(`file type ${id} is not in the manifest`);
+          if (typeof render !== 'function') throw new Error('a renderer must be a function');
+          pluginHost.fileTypes.setRenderer(id, render);
+          return disposable(() => pluginHost.fileTypes.removeRenderer(id));
+        },
+        claims: (rel) => pluginHost.fileTypes.match(rel) !== null,
       }),
       log: Object.freeze(plugin.log),
     });
@@ -695,6 +692,11 @@ export async function loadPlugins(specs, {
     }
     for (const type of manifest.contributes.fileTypes) {
       if (!pluginHost.fileTypes.hasRenderer(type.id)) fail(`file type ${type.id} has no renderer`);
+    }
+    for (const type of manifest.contributes.fileTypes) {
+      for (const taken of pluginHost.fileTypes.overlaps(type)) {
+        warn(name, `${type.id} opens ${taken.claim} instead of ${taken.id}, which comes earlier in the plugin list`);
+      }
       pluginHost.fileTypes.add(type);
     }
     (shipped ? pluginHost.shipped : pluginHost.plugins).push(plugin);

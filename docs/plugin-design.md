@@ -332,7 +332,7 @@ Content in a view that renders wrongly, breaks layout or looks bad is the plugin
 
 ### Server: loading plugins
 
-Reviewdesk loads the shipped file type plugins the plugin file does not disable, then every plugin the file enables, in file order. Each goes through the steps below. A plugin that fails one is skipped, with the reason on stderr on a line starting with "plugin \<name\>: " and ending in "; skipped", and Reviewdesk still starts. A plugin named by --require-plugin that fails, or is not enabled, refuses the start instead (exit code 2), with the same line minus "; skipped":
+Reviewdesk loads every plugin the plugin file enables, the shipped ones included, in file order; when two open the same files, the later one wins. Each goes through the steps below. A plugin that fails one is skipped, with the reason on stderr on a line starting with "plugin \<name\>: " and ending in "; skipped", and Reviewdesk still starts. A plugin named by --require-plugin that fails, or is not enabled, refuses the start instead (exit code 2), with the same line minus "; skipped":
 
 1. Read and validate the manifest against the table in section 7.
 2. Check that apiVersion is in the set Reviewdesk supports, and that the Reviewdesk version satisfies the manifest's reviewdesk condition.

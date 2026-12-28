@@ -65,12 +65,12 @@ Security: whether a capability is a barrier or only a contract depends on the pl
 
 Status: Accepted
 
-The markdown, csv, text, diff and media plugins ship in the package and load without an entry in the plugin file. The loader finds them by scanning plugins/ for manifests that declare fileTypes. They use the same manifest and the same file type contribution as an outside plugin, and an outside plugin cannot take their names. The user can disable any of them, once the plugin file below exists.
+The markdown, csv, text, diff and media plugins ship in the package and are enabled when rdk first writes the plugin file below, which lists every plugin of the package. They use the same manifest and the same file type contribution as an outside plugin, and an outside plugin cannot take their names. The user can disable any of them in the file, or replace one with an outside plugin listed after it.
 
 Why: without them a fresh install shows an empty Explorer.
 
 Consequences:
-1. A shipped plugin that is not a file type plugin, such as claude, still has to be enabled by the user, with rdk plugin enable.
+1. A shipped plugin that is not a file type plugin, such as claude, is listed disabled and has to be enabled by the user.
 2. Markdown and highlighting code lives in these plugins, not in the core.
 
 ## Plugins are installed through a global file and the rdk plugin command; the --plugin flag is gone
@@ -96,20 +96,22 @@ Each user has a plugins.json file in Reviewdesk's configuration directory (src/p
 }
 ```
 
+The file is explicit: it lists every plugin rdk knows, the ones shipped in the package included, and the order of its entries is the order plugins load and claim files in.
+
 1. source is "builtin:<name>" for a plugin shipped in the package, or an absolute path (resolved with realpath when added) for an outside plugin. A shipped plugin is found by name, so upgrading or reinstalling the package does not break the file.
 2. options are the plugin's persistent options, strings only.
-3. version is the file format version. On an unknown version Reviewdesk refuses to read the file and says so. So does a hand-edited entry that breaks the format, naming the entry. Either way no plugin loads from the file, the run goes on with the shipped file type plugins, and no rdk plugin command writes over a file it cannot read.
-4. Only the rdk plugin command writes this file, atomically.
-5. A shipped file type plugin is enabled when the file has no entry for it. Disabling it writes an entry with enabled false; removing that entry puts it back to how it ships.
+3. version is the file format version. On an unknown version Reviewdesk refuses to read the file and says so. So does a hand-edited entry that breaks the format, naming the entry. Either way no plugin loads from the file, the run goes on with the shipped file type plugins as they ship, and nothing writes over a file it cannot read.
+4. rdk writes it, atomically: the first run or rdk plugin command writes it with every plugin of the package, each in the state it ships in (file types enabled, the rest disabled), and a plugin a newer package ships is added the same way, first in the list, with a note on stderr. The user may also edit it by hand: switch enabled, reorder entries, change options.
+5. When two enabled plugins open the same extension or name, the one listed later opens it, and the loader warns which type it took the files from (document-types.md). rdk plugin add puts a new plugin last, so it takes over the files it declares; to give them back, disable it or move the shipped entry below it.
 
 ### The rdk plugin command
 
 | Command | Does |
 |---|---|
-| rdk plugin list [--json] | Lists installed plugins and the plugins shipped in the package: name, version, enabled or not, source, and whether it loads, which required options it still needs, or which error stops it |
+| rdk plugin list [--json] | Lists every entry in file order: name, version, enabled or not, source, whether it loads (or which required options it still needs, or which error stops it), and the files it opens |
 | rdk plugin add <directory> | Reads the manifest, checks it and the file permissions right away, writes it to the file enabled. The name comes from the manifest. A duplicate name, or the name of a shipped plugin, is refused; a shipped plugin's own folder is pointed at enable |
-| rdk plugin remove <name> | Removes it from the file. Does not delete the plugin directory. A shipped plugin cannot be removed, only disabled |
-| rdk plugin enable <name> | Enables it. For a shipped plugin, the first enable adds it to the file |
+| rdk plugin remove <name> | Removes it from the file. Does not delete the plugin directory. A shipped plugin cannot be removed, only disabled, since the next run would list it again |
+| rdk plugin enable <name> | Enables it |
 | rdk plugin disable <name> | Disables it, keeping its options |
 | rdk plugin info <name> | Prints the checked manifest: source, folder, exposure, server and client modules, contributions, declared options, and whether it is enabled |
 | rdk plugin set <name> <key>=<value> | Sets a persistent option |
@@ -121,7 +123,7 @@ The command is rdk plugin, not reviewdesk plugin: rdk is the package's only comm
 
 ### When rdk runs
 
-1. Reviewdesk loads every shipped file type plugin the file does not disable, then every plugin the file enables, in file order (planRun in src/plugins/manage.js, loadPlugins in src/plugins/loader.js).
+1. Reviewdesk loads every plugin the file enables, shipped or not, in file order (planRun in src/plugins/manage.js, loadPlugins in src/plugins/loader.js). A shipped file type plugin that fails stops the start, as it is reviewdesk's own bug.
 2. A plugin that fails to load is skipped with its reason on stderr, ending in "; skipped", and Reviewdesk still runs. Anything its activate registered before failing is disposed.
 3. The --require-plugin <name> flag (repeatable) requires that plugin to load, or Reviewdesk does not start (exit code 2). A required plugin that is not enabled stops the start with the command that fixes it: "plugin <name>: not enabled; run rdk plugin enable <name>", or "not installed; run rdk plugin add <its folder>".
 4. The --no-plugins flag ignores the plugin file and runs with only the shipped file type plugins. Together with --require-plugin it is refused.
@@ -131,10 +133,11 @@ The command is rdk plugin, not reviewdesk plugin: rdk is the package's only comm
 
 Why:
 1. With --plugin, the user has to remember and type a path every time, worst of all for a plugin shipped deep inside the npm install directory.
-2. enable and disable instead of toggle: toggle's result depends on the previous state, so a script or host that runs it twice turns the plugin off.
-3. A failing plugin is skipped instead of blocking startup: with a global file, one broken plugin would block every run in every directory. A host that needs a plugin uses --require-plugin.
-4. Required options: the Claude plugin stays enabled in the file but runs only when the dock mod passes claude.status, and a user who opens Reviewdesk on a directory by hand gets no Claude tab.
-5. info does not list the routes that carry a payload: a plugin registers its routes from code at activate, and info runs none of the plugin's code.
+2. An explicit file over defaults that live only in code: the user sees every plugin that can load and edits one list, and the order that decides which plugin opens a file is written down where it can be changed.
+3. enable and disable instead of toggle: toggle's result depends on the previous state, so a script or host that runs it twice turns the plugin off.
+4. A failing plugin is skipped instead of blocking startup: with a global file, one broken plugin would block every run in every directory. A host that needs a plugin uses --require-plugin.
+5. Required options: the Claude plugin stays enabled in the file but runs only when the dock mod passes claude.status, and a user who opens Reviewdesk on a directory by hand gets no Claude tab.
+6. info does not list the routes that carry a payload: a plugin registers its routes from code at activate, and info runs none of the plugin's code.
 
 Consequences:
 1. The dock mod's RDK tab passes --require-plugin claude and --plugin-opt claude.status=<file>, and never --plugin. When the Claude plugin is not enabled, rdk refuses with the line that names rdk plugin enable claude; the tab reruns rdk without the plugin and shows that line. The dock never edits the configuration file itself.

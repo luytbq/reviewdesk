@@ -7,11 +7,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { syncPluginFile } from '../src/plugins/manage.js';
+
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'reviewdesk.js');
 
-// No run reads or writes the real plugin list: one empty configuration
-// directory for the file, which a test that installs a plugin replaces.
-const EMPTY_CONFIG = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-config-'));
+// No run reads or writes the real plugin list: one configuration directory
+// holding the plugin file as the package ships it, written here so no run
+// prints the note about writing it. A test that installs a plugin uses its own.
+const CONFIG = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-config-'));
+await syncPluginFile(CONFIG, { stderr: () => {} });
 
 function run(args, { waitFor, timeout = 8000, env = {} } = {}) {
   return new Promise((resolve, reject) => {
@@ -19,7 +23,7 @@ function run(args, { waitFor, timeout = 8000, env = {} } = {}) {
       stdio: ['ignore', 'pipe', 'pipe'],
       // Make sure a stray BROWSER never launches anything during tests, and that
       // no run reaches out to the npm registry.
-      env: { ...process.env, BROWSER: '', REVIEWDESK_NO_UPDATE_CHECK: '1', REVIEWDESK_CONFIG_DIR: EMPTY_CONFIG, ...env },
+      env: { ...process.env, BROWSER: '', REVIEWDESK_NO_UPDATE_CHECK: '1', REVIEWDESK_CONFIG_DIR: CONFIG, ...env },
     });
 
     let stdout = '';

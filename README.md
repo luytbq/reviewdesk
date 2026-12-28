@@ -13,7 +13,7 @@ Or without installing: `npx reviewdesk <directory>`. Needs Node 20 or later.
 
 It opens markdown files and CSV files. Each file type is a plugin that ships with the package and is on by default.
 
-Other plugins are installed once and load on every run:
+Every plugin, shipped or installed, is listed in one file, and loads on every run while it is enabled there:
 
 ```bash
 rdk plugin list               # what is installed and shipped, and whether each loads
@@ -22,7 +22,7 @@ rdk plugin enable claude      # turn on a plugin that ships with reviewdesk
 rdk plugin help               # every command
 ```
 
-A plugin runs with every right reviewdesk has, so add and enable only code you trust. The list is kept in plugins.json in reviewdesk's configuration directory (~/.config/reviewdesk on Linux, ~/Library/Application Support/reviewdesk on macOS, %APPDATA%\reviewdesk on Windows), which reviewdesk never serves.
+A plugin runs with every right reviewdesk has, so add and enable only code you trust. You can also edit the list by hand: set enabled, or reorder it, since when two plugins open the same kind of file the one listed later wins. To replace the shipped CSV view, add your plugin (it goes last) or set csv's enabled to false. The list is kept in plugins.json in reviewdesk's configuration directory (~/.config/reviewdesk on Linux, ~/Library/Application Support/reviewdesk on macOS, %APPDATA%\reviewdesk on Windows), which reviewdesk never serves.
 
 - What it does and refuses to do: [docs/principles.md](docs/principles.md)
 - Design decisions: [docs/adr](docs/adr/README.md)

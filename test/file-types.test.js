@@ -78,11 +78,12 @@ test('only a type with inline comments has them counted', async (t) => {
   assert.deepEqual(children.map((c) => c.comments), [1, undefined]);
 });
 
-test('the registry matches extensions in any case, names exactly, and the first claim wins', () => {
+test('the registry matches extensions in any case, names exactly, and the last claim wins', () => {
   const registry = new FileTypeRegistry();
   registry.add({ id: 'a', extensions: ['.csv'], names: ['Makefile'] });
+  assert.deepEqual(registry.overlaps({ id: 'b', extensions: ['.csv', '.tsv'], names: [] }), [{ id: 'a', claim: '.csv' }]);
   registry.add({ id: 'b', extensions: ['.csv', '.tsv'], names: [] });
-  assert.equal(registry.match('x/DATA.CSV').id, 'a');
+  assert.equal(registry.match('x/DATA.CSV').id, 'b');
   assert.equal(registry.match('x/Makefile').id, 'a');
   assert.equal(registry.match('x/makefile'), null);
   assert.equal(registry.match('x.tsv').id, 'b');
@@ -103,20 +104,35 @@ test('a manifest cannot claim files by wildcard or raise the size limit', () => 
   assert.throws(check({ extensions: ['.x'], maxBytes: 1e9 }), /maxBytes/);
 });
 
-test('an outside plugin can neither add a file type nor take a shipped name', async (t) => {
+test('an outside plugin listed after csv opens .csv in its place, with a warning, and its html is defused like any other', async (t) => {
   const root = await resolveRoot(await fs.mkdtemp(path.join(os.tmpdir(), 'rd-types-')));
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-plugin-'));
   t.after(() => Promise.all([root, dir].map((d) => fs.rm(d, { recursive: true, force: true }))));
+  const manifest = (name) => ({ name, version: '1.0.0', apiVersion: 1, server: './server.js', contributes: { fileTypes: [{ id: `${name}.grid`, title: 'Grid', extensions: ['.csv'] }] } });
+  await fs.writeFile(
+    path.join(dir, 'server.js'),
+    `export function activate(api) {
+      api.subscriptions.push(api.fileTypes.registerRenderer(api.manifest.name + '.grid', ({ text }) => ({
+        html: '<div class="grid" data-line="0" data-line-end="1">' + text + '</div><style>body{display:none}</style><div popover>x</div>',
+        title: 'grid',
+        headings: [],
+      })));
+    }`,
+  );
   const load = async (name) => {
-    const manifest = { name, version: '1.0.0', apiVersion: 1, contributes: { fileTypes: [{ id: `${name}.t`, title: 'T', extensions: ['.env'] }] } };
-    await fs.writeFile(path.join(dir, 'reviewdesk-plugin.json'), JSON.stringify(manifest));
+    await fs.writeFile(path.join(dir, 'reviewdesk-plugin.json'), JSON.stringify(manifest(name)));
     const warnings = [];
     const host = await loadPlugins([{ dir }], { root, appVersion: APP_VERSION, checkPermissions: false, stderr: (l) => warnings.push(l) });
     return { host, warnings };
   };
-  const { host, warnings } = await load('other');
-  assert.equal(host.fileTypes.match('.env'), null);
-  assert.match(warnings.join(''), /file types are only supported/);
+  const { host, warnings } = await load('grid');
+  assert.equal(host.fileTypes.match('d.csv').id, 'grid.grid');
+  assert.match(warnings.join(''), /plugin grid: warning: grid\.grid opens \.csv instead of csv\.table, which comes earlier in the plugin list/);
+  const { html } = await host.fileTypes.render(host.fileTypes.match('d.csv'), { path: 'd.csv', text: 'a,b' });
+  assert.ok(html.startsWith('<div class="grid" data-line="0" data-line-end="1">a,b</div>'), html);
+  assert.ok(html.includes('&lt;style&gt;'), html);
+  assert.ok(!html.includes('<div popover>'), html);
+  await host.deactivate();
   await assert.rejects(load('csv'), /shipped with reviewdesk/);
 });
 

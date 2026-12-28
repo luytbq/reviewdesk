@@ -1,7 +1,12 @@
 /** No file type may ask for more: a document is read whole into memory. */
 export const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
 
+import { defusePageTags } from './defuse.js';
+
 const baseName = (rel) => rel.slice(rel.lastIndexOf('/') + 1);
+
+const claimsOf = (type) => [...type.extensions, ...type.names];
+const claimed = (type, name) => type.names.includes(name) || type.extensions.some((ext) => name.toLowerCase().endsWith(ext));
 
 /**
  * The file types the loaded plugins declare, and the only thing that decides
@@ -12,7 +17,11 @@ export class FileTypeRegistry {
   #types = [];
   #renderers = new Map();
 
-  /** The first type to claim a file keeps it. */
+  /**
+   * Types are added in plugin list order, and the last to claim a file opens
+   * it: a plugin added after a shipped one takes its files, without the
+   * shipped one having to be disabled.
+   */
   add(type) {
     this.#types.push(type);
   }
@@ -32,12 +41,23 @@ export class FileTypeRegistry {
   /** The type that opens this file, or null when no plugin claims it. */
   match(rel) {
     const name = baseName(rel);
-    const lower = name.toLowerCase();
-    return this.#types.find((t) => t.names.includes(name) || t.extensions.some((ext) => lower.endsWith(ext))) ?? null;
+    return this.#types.findLast((t) => claimed(t, name)) ?? null;
   }
 
-  render(type, doc) {
-    return this.#renderers.get(type.id)(doc);
+  /** Each extension or name of `type` some earlier type already claims: { id, claim }. */
+  overlaps(type) {
+    const out = [];
+    for (const claim of claimsOf(type)) {
+      const sample = claim.startsWith('.') ? `x${claim}` : claim;
+      const earlier = this.#types.findLast((t) => claimed(t, sample));
+      if (earlier) out.push({ id: earlier.id, claim });
+    }
+    return out;
+  }
+
+  async render(type, doc) {
+    const out = await this.#renderers.get(type.id)(doc);
+    return { ...out, html: defusePageTags(String(out?.html ?? '')) };
   }
 
   /** What /api/config tells the page. */

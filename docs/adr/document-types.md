@@ -49,7 +49,7 @@ Why: the path guard, the secret block list, the write locks and the version chec
 
 Security: where a view runs and what it may reach; see security.md, Plugins.
 
-## A shipped file type plugin renders on the server
+## A file type plugin renders on the server
 
 Status: Accepted
 
@@ -67,23 +67,21 @@ export function activate(api) {
 2. Every block carries data-line and data-line-end, zero-based and end-exclusive source lines. Search hits and the jump into the editor work from them.
 3. api.fileTypes.claims(path) says whether some plugin opens a file, so a link to it can stay in the app.
 
-An outside plugin does not get api.fileTypes, and its fileTypes are ignored with a warning, until the sandboxed iframe (security.md, Plugins) is built.
+An outside plugin gets api.fileTypes and renders the same way. The core passes every renderer's html, shipped or not, through defusePageTags (src/documents/defuse.js) before it reaches the page, so no renderer can restyle reviewdesk, redirect it, or cover it from the top layer, and the page's CSP keeps scripts dead.
 
-Why: markdown-it and highlight.js run on the server, and html with source lines on it lets the core handle scrolling and selection for every type alike.
+Why: markdown-it and highlight.js run on the server, and html with source lines on it lets the core handle scrolling and selection for every type alike. An outside file type plugin on the same footing lets a user replace a shipped one (plugins.md).
 
-## When several types claim a file, one is the default and the user can switch
+Security: the trust given to an outside renderer; see security.md, Plugins.
 
-Status: Proposed
+## When several types claim a file, the plugin listed later opens it
 
-The core picks the view in this order:
+Status: Accepted
 
-1. The view the user last chose for that extension or name.
-2. A type from an outside plugin, in the order of the plugin file.
-3. A type from a shipped plugin, the text plugin last.
+Plugins add their types in plugin file order, and the registry gives a file to the last type that claims it. The loader warns, naming the type that took the files and the one it took them from. rdk plugin add puts a new plugin last, so an outside plugin takes the files it declares from the shipped one; the user gives them back by disabling it or moving the shipped entry below it in the file.
 
-The document pane shows a view switcher when more than one type claims the file. When a view fails, the pane says so and offers the next one.
+There is no view switcher: one type opens a file. A switcher showing the other claimants is left for when a real pair of views needs it.
 
-Why: someone who installs an outside plugin for a type wants its view, and the text view is what always works for a text file.
+Why: someone who installs an outside plugin for a type wants its view, and the plugin file is already the one list the user orders and edits.
 
 ## The first stable release ships plugins for markdown, CSV, code and text, diffs, images and PDF
 

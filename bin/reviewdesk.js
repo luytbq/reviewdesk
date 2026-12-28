@@ -209,7 +209,7 @@ async function main() {
       password: values.password ?? null,
       readOnly: values['read-only'],
       mount: prefix,
-      disabledShipped: plan.disabledShipped,
+      includeShipped: plan.includeShipped,
     });
   } catch (err) {
     console.error(err instanceof PluginLoadError ? err.message : `plugin: ${err?.message ?? err}`);

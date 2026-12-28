@@ -95,10 +95,9 @@ Whatever puts a comment into a prompt forces it onto one line or marks it clearl
 Status: Accepted
 
 1. A plugin with a server half runs inside the Reviewdesk process and is trusted like the reviewdesk command itself. For it, the capabilities in the manifest are a contract, not a barrier: any bypass is outside the contract and visible in review.
-2. A file type view from an outside plugin runs in a sandboxed cross-origin iframe with no network, receives only the bytes of the open file, and cannot call the core's API. This holds even when the plugin also has a server half.
-3. A file type plugin shipped in the package is part of Reviewdesk and is trusted like it: it may render on the server and show its result directly in the document pane, under the page's CSP.
+2. A file type plugin, shipped or outside, renders on the server and its html goes into the document pane under the page's CSP. The core passes every renderer's html through defusePageTags first, so style, meta, link and the top-layer attributes are shown as written rather than taking effect.
 
-Why: Node has no real isolation boundary for code sharing a process. A file type plugin parses files that came from outside, and its interface is narrow enough (bytes in; view, anchors and edited text out) to isolate cheaply. The shipped ones stay out of the iframe because the outline, mermaid and scroll memory need the document in the page.
+Why: Node has no real isolation boundary for code sharing a process, and an outside file type plugin enabled in the plugin file is the user's choice, trusted like any other plugin with a server half. What a renderer could still do to the page beyond its own pane, without a script, the core's defusing takes away. A sandboxed cross-origin iframe for outside views would also cut what a parser bug in the plugin can reach, at the cost of the outline, mermaid and scroll memory working only in the page; it stays open for a plugin that renders untrusted formats with a parser of its own.
 
 ### A file type plugin never writes a file
 
