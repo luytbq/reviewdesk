@@ -13,6 +13,8 @@ Or without installing: `npx reviewdesk <directory>`. Needs Node 20 or later.
 
 It opens markdown files and CSV files. Each file type is a plugin that ships with the package and is on by default.
 
+Files that hold secrets (.env, *.pem, *.key, ssh private keys, credentials files) are never listed, opened or served, whatever plugin claims them, unless you start it with --serve-secrets.
+
 Every plugin, shipped or installed, is listed in one file, and loads on every run while it is enabled there:
 
 ```bash

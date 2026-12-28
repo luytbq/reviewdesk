@@ -57,6 +57,8 @@ async function walk(root, absDir, relDir, depth, state) {
         const stat = await fs.stat(abs);
         isDir = stat.isDirectory();
         isFile = stat.isFile();
+        // notes.md linked to .env is .env: the routes refuse it, so the tree and search must not show it
+        if (isFile && state.fileTypes.isBlocked(path.basename(await fs.realpath(abs)))) continue;
       } catch {
         continue; // broken link
       }

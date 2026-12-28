@@ -54,7 +54,7 @@ For code and text types, content is always escaped. HTML and SVG never become li
 
 Status: Accepted
 
-The default block list: .env, .pem, .key, id_rsa, credentials. Serving them takes an explicit flag. The core applies the list before it asks which plugin claims a file, so a plugin declaring .env does not unblock it.
+The default block list, by base name with case folded: .env and .env.<anything>, *.pem, *.key, the ssh private keys id_rsa, id_dsa, id_ecdsa and id_ed25519, and credentials and credentials.json (src/workspace/secrets.js). Serving them takes --serve-secrets. The core applies the list before it asks which plugin claims a file (FileTypeRegistry.match), so a plugin declaring .env does not unblock it, and guardPath refuses such a path with 403 on every route, /files included, judging the file a symlink lands on as well as the name asked for. A symlink to a secret file is left out of the tree and search too.
 
 Why: once files beyond markdown can be viewed, Reviewdesk could leak secrets easily, above all through a tunnel.
 

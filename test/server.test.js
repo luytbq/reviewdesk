@@ -165,7 +165,9 @@ test('server with --serve-all', async (t) => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  assert.equal((await fetch(`${base}/files/.env`)).status, 200);
+  assert.equal((await fetch(`${base}/files/notes.txt`)).status, 200);
+  // Every file is not every secret: that takes --serve-secrets.
+  assert.equal((await fetch(`${base}/files/.env`)).status, 403);
   // Opening the allowlist must not open the root.
   assert.equal((await fetch(`${base}/files/%2e%2e%2fpackage.json`)).status, 403);
 });

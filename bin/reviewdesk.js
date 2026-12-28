@@ -32,6 +32,7 @@ const USAGE = `
     --allow-host <h>  accept requests with this Host header (repeatable)
     --prefix <p>      mount the app under a url path, e.g. --prefix docs
     --serve-all       serve every file under the root, not only images
+    --serve-secrets   show and serve .env, *.pem, *.key, ssh keys and credentials files, hidden by default
     --read-only       browse only; disable saving from the editor
     --password <p>    require this password to sign in
     --no-token        serve without the access token in the printed link
@@ -87,6 +88,7 @@ async function main() {
         'allow-host': { type: 'string', multiple: true, default: [] },
         prefix: { type: 'string' },
         'serve-all': { type: 'boolean', default: false },
+        'serve-secrets': { type: 'boolean', default: false },
         'read-only': { type: 'boolean', default: false },
         password: { type: 'string' },
         'no-token': { type: 'boolean', default: false },
@@ -226,6 +228,7 @@ async function main() {
   const server = createApp({
     root,
     serveAll: values['serve-all'],
+    serveSecrets: values['serve-secrets'],
     allowHosts: values['allow-host'],
     readOnly: values['read-only'],
     prefix,
@@ -256,6 +259,7 @@ async function main() {
   say(`  ${url}`);
   if (prefix) say(`  --prefix: mounted under ${prefix}/, nothing is served outside it`);
   if (values['serve-all']) say('  --serve-all: every file under the root is readable over HTTP');
+  if (values['serve-secrets']) say('  --serve-secrets: .env, key and credentials files are shown and served');
   if (values['read-only']) say('  --read-only: the editor cannot save');
   if (values.password !== undefined) say('  --password: every request needs a signed-in session');
   if (values['no-token'] && values.password === undefined) {

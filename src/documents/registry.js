@@ -1,6 +1,7 @@
 /** No file type may ask for more: a document is read whole into memory. */
 export const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
 
+import { isSecretName } from '../workspace/secrets.js';
 import { defusePageTags } from './defuse.js';
 
 const baseName = (rel) => rel.slice(rel.lastIndexOf('/') + 1);
@@ -16,6 +17,8 @@ const claimed = (type, name) => type.names.includes(name) || type.extensions.som
 export class FileTypeRegistry {
   #types = [];
   #renderers = new Map();
+  /** False only under --serve-secrets: a secret file is no document, whoever claims it. */
+  blockSecrets = true;
 
   /**
    * Types are added in plugin list order, and the last to claim a file opens
@@ -39,8 +42,14 @@ export class FileTypeRegistry {
   }
 
   /** The type that opens this file, or null when no plugin claims it. */
+  /** True when `name` is a secret file this registry must not hand to any type. */
+  isBlocked(name) {
+    return this.blockSecrets && isSecretName(name);
+  }
+
   match(rel) {
     const name = baseName(rel);
+    if (this.isBlocked(name)) return null;
     return this.#types.findLast((t) => claimed(t, name)) ?? null;
   }
 

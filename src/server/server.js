@@ -11,6 +11,7 @@ import { CommentFileError } from '../shared/comment-file.js';
 import { PathError, isContained, safeResolve, toNative, toPosix } from '../workspace/paths.js';
 import { configDir } from '../plugins/config.js';
 import { ROUTE_BODY_LIMIT } from '../plugins/loader.js';
+import { isSecretName } from '../workspace/secrets.js';
 import { FileTypeRegistry } from '../documents/registry.js';
 import { searchContents } from '../workspace/search.js';
 import { clearTreeCache, getTree } from '../workspace/tree.js';
@@ -238,6 +239,7 @@ async function serveStatic(res, absFile, status = 200, headers = {}) {
 export function createApp({
   root,
   serveAll = false,
+  serveSecrets = false,
   allowHosts = [],
   readOnly = false,
   prefix = '',
@@ -257,6 +259,7 @@ export function createApp({
   const hasPlugins = plugins !== null && plugins.plugins.length > 0;
   // Without a PluginHost nothing claims a file, and the explorer is empty.
   const fileTypes = plugins?.fileTypes ?? new FileTypeRegistry();
+  fileTypes.blockSecrets = !serveSecrets;
   // A change reported to the page makes it refresh the explorer, which marks the
   // files holding comments; inside the cached second it would get the old answer.
   const watcher = new Watcher({ onChange: clearTreeCache });
@@ -277,6 +280,10 @@ export function createApp({
       for (const d of new Set([path.resolve(dir), real])) {
         if (isContained(path, norm(d), norm(abs))) throw new PathError('path is in the configuration directory');
       }
+    }
+    // The name asked for and the file a link lands on: notes.md linked to .env is still .env.
+    if (!serveSecrets && (isSecretName(path.posix.basename(relPosix)) || isSecretName(path.basename(abs)))) {
+      throw new PathError('secret file; restart with --serve-secrets to allow it');
     }
     return abs;
   }
