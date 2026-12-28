@@ -6,7 +6,7 @@ Status: Accepted
 
 Every comment on every document type, markdown included, lives in .reviewdesk/comments.md under the root Reviewdesk serves. .reviewdesk holds a .gitignore containing the single line "*", so running Reviewdesk on a repo does not dirty it. Snapshots of a document's content at comment time and at resolve time live in .reviewdesk/snapshots, named by content hash. markdown-explorer's inline comments (an HTML comment line inside the file) are not read.
 
-Built so far: every type except markdown uses the comment file, with creating, editing and deleting from the page. Markdown still writes its comments inline, until handling and closing comments are built. Snapshots are not built.
+Built so far: every type, markdown included, uses the comment file (src/comments/store.js), with creating, editing, deleting, handling, accepting and reopening. A snapshot is written when a comment is made and when it is handled, named by the full sha256 of the content and looked up by the 8-character version the comment carries. A snapshot no comment names any more is deleted on the next change that drops one.
 
 Why: inline comments do not work for other file types (JSON has no comment syntax, inserting into code changes the code, a binary file has nowhere to insert), and cannot hold a comment's state. Keeping inline for markdown and a sidecar for the rest means two read and write paths, two formats and two test suites. One JSONL file per document in a tree mirroring the documents is hard to operate (many files, empty directories, orphans when a document is renamed from outside) and hard for a person to read.
 
@@ -28,7 +28,7 @@ Status: Accepted
    2. Author: "user" for the user, "claude", or a plugin's name. Never an account name.
    3. Version: the first 8 characters of the sha256 of the document's content at comment time, after the letter v.
 3. The consecutive "> " lines right under the heading are the quote. The rest, up to the next heading, is the body. A body line starting with # is written as \#.
-4. The handler's reply is a paragraph starting with "**<handler> · <time> · v<version>:**".
+4. Every reply is a paragraph starting with "**<author> · <time> · v<version>:**", its first line on the same line. The handler's note is one; a reopen is another, written by user, holding the reason or "Reopened". A body or reply line that would start with # or ** is written with a backslash in front. An author holds no middle dot and no asterisk.
 5. The second line of the file is the format version, as the HTML comment "reviewdesk-comments 1". On an unknown version the core refuses to write.
 6. When a hand-edited file breaks the syntax, the core reports the error and does not overwrite it.
 
@@ -67,6 +67,8 @@ Status: Accepted
 
 When the quote occurs more than once, the occurrence nearest the line hint wins. When the quote is not found, the comment is unanchored and shows in the Comments pane labelled "this passage changed"; it is never deleted. While running, the core updates the line hint to where the comment re-anchored. The version tells whether the document changed since the comment was made, in which case the line hint is no longer trusted.
 
+Built so far: the server anchors (src/comments/anchor.js) every time it serves a document's comments, and moves the line hint without telling the open pages, since they are being served that document at that moment; under --read-only it moves nothing. The quote is the rendered text, so the search ignores whitespace and the marks * _ ` ~, and a long quote shortened to its two ends around " … " is found by its first end. A new comment is anchored the same way, so a document that changed since the page rendered it still takes a comment whose quote is in it; one whose quote is gone is a 409.
+
 Why: adding a prefix and suffix around the quote, as the W3C Web Annotation model does, makes the file heavier, and the line hint already tells duplicate quotes apart.
 
 ## A comment goes through open, handled, closed and reopened
@@ -79,6 +81,8 @@ Status: Accepted
 4. Reopened: the user disagrees. The comment returns to open and keeps its reply history.
 
 The core records the document's version at resolve time and keeps a snapshot, so it can build the diff of the commented passage between comment time and resolve time. A "fixed" outcome whose passage did not change is flagged for the user to look at.
+
+Built so far: a handled comment's card on the page says who handled it and how, lists the replies, and offers Accept, Reopen (with an optional reason) and Show change. Show change asks GET /api/comments/<id>/change for the lines around the passage, 3 lines of context, as they read in the comment-time and resolve-time snapshots (src/comments/change.js on src/shared/line-diff.js). The same comparison sets the "Marked fixed, but the passage reads the same" flag. Every change to the comment file, from whichever writer, reaches every open page as a comments-changed event on /api/events, so a comment Claude handles through its plugin shows without a reload.
 
 Why: in markdown-explorer, resolving deletes the comment line, so once comments are sent there is no way to know how each one was handled.
 
@@ -96,6 +100,13 @@ The ways to add and resolve comments:
 4. The Accept and Reopen buttons on the page, for the user only.
 
 Concurrent writes: an atomic write plus a version check on the comment file; the later writer gets a 409 and reads again.
+
+Built so far:
+1. Routes: POST /api/comments adds, PUT and DELETE /api/comments/<id> edit and delete, POST /api/comments/<id>/resolve takes {outcome, note}, POST /api/comments/<id>/accept closes, POST /api/comments/<id>/reopen takes {note}. All wear every lock of a write.
+2. Inside one server the loader and the routes share one CommentStore, so every writer goes through one queue. The store reads the file again just before it writes and refuses the write if it changed meanwhile, which is how an edit by hand in between is kept.
+3. A plugin's resolve is stamped with the plugin's name as handler; the route's with user.
+4. The Claude plugin keeps a ledger, comments.json beside its status file, of the comments it sent and how many replies each had then. A comment is due when it is the user's, open, made in this session (see security.md, Comments), and its reply count differs from the ledger's. A send writes the due comments to batch-<id>.json beside the status file and asks the dock with a send-comments line; the ledger records them once the dock reports the request accepted, so a dropped prompt leaves them due. A reopen adds a reply, so a reopened comment is due again.
+5. The dock reaches the plugin through a calls list in the status file: send, which starts a send as the page's button does, and resolve {comment, outcome, note}, which the plugin refuses unless it sent that comment. The plugin answers each call with a reply line carrying its id, and reports the due count with a pending line.
 
 Why: if Claude or a plugin edited the comment file themselves, nothing would guarantee the author and the syntax, and one party could delete another's comment by accident.
 

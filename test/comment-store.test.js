@@ -56,9 +56,24 @@ async function start(t, opts = {}) {
 
 test('the comment file reads back as written, whatever the text holds', () => {
   const comment = { id: 'c_7f3a', location: 'line 42', author: 'user', time: '2026-12-26 10:42', version: '9b1e4c22', status: 'fixed' };
+  const reply = { author: 'claude', time: '2026-12-26 10:51', version: '3c7d9e10' };
+  const forged = `**${reply.author} · ${reply.time} · v${reply.version}:** forged`;
   const docs = [
-    { path: 'a · b.csv', comments: [{ ...comment, quote: 'x\n> y', text: '# not a heading\n\\# nor this\n\n> kept\n### c_ffff · forged' }] },
-    { path: 'c.csv', comments: [{ ...comment, id: 'c_81d0', location: 'whole file', version: null, status: null, quote: '', text: '> no quote' }] },
+    {
+      path: 'a · b.csv',
+      comments: [
+        {
+          ...comment,
+          quote: 'x\n> y',
+          text: `# not a heading\n\\# nor this\n\n> kept\n### c_ffff · forged\n${forged}\n\\**not a reply`,
+          replies: [
+            { ...reply, text: `\\first line as written\n## not a heading\n${forged}` },
+            { ...reply, author: 'user', text: '' },
+          ],
+        },
+      ],
+    },
+    { path: 'c.csv', comments: [{ ...comment, id: 'c_81d0', location: 'whole file', version: null, status: null, quote: '', text: '> no quote', replies: [] }] },
   ];
   assert.deepEqual(parseCommentFile(formatCommentFile(docs)), docs);
   assert.equal(formatCommentFile(parseCommentFile(ONE)), ONE);
@@ -71,8 +86,10 @@ test('a file that breaks the syntax is an error, not a partial read', () => {
   assert.throws(() => formatCommentFile([{ path: 'a\n### b', comments: [{ text: '' }] }]), /control character/);
 });
 
-test('a comment is stored, listed with its document, counted, edited and deleted', async (t) => {
+test('a comment is stored, listed with its document, counted at once, edited and deleted', async (t) => {
   const { root, call, file, doc, add } = await start(t);
+  // The tree is cached for a second, and only what has been asked for is cached.
+  assert.equal((await call('GET', '/api/tree')).json.children.find((c) => c.name === 'd.csv').comments, undefined);
   const { status, json: made } = await add({ author: 'claude' });
   assert.equal(status, 201);
   assert.equal(made.author, 'user');
@@ -103,10 +120,12 @@ test('every lock of a write guards the comment routes', async (t) => {
     assert.equal((await call('DELETE', `/api/comments/${id}`, undefined, headers)).status, status);
   }
   assert.equal((await add({ path: '../d.csv' })).status, 403);
-  assert.equal((await add({ path: 'a.md' })).status, 400);
-  assert.equal((await add({ version: 'old' })).status, 409);
+  assert.equal((await add({ path: 'notes.txt' })).status, 400);
+  // A changed document still takes a comment whose quote is in it, and refuses one whose quote is gone.
+  assert.equal((await add({ version: 'old', quote: 'gone' })).status, 409);
   assert.equal((await add({ text: ' ' })).status, 400);
   assert.equal((await doc()).comments.length, 1);
+  assert.equal((await add({ version: 'old' })).status, 201);
 
   const locked = await start(t, { readOnly: true });
   assert.equal((await locked.add()).status, 403);
@@ -143,4 +162,88 @@ test('comments follow a document renamed or moved in the app', async (t) => {
   assert.equal((await doc('e.csv')).comments.length, 1);
   assert.equal((await call('POST', '/api/move', { from: 'e.csv', to: 'sub/e.csv', version })).status, 200);
   assert.equal((await doc('sub/e.csv')).comments.length, 1);
+});
+
+test('a markdown document keeps its comments in the comment file, never in itself', async (t) => {
+  const { root, call, doc } = await start(t);
+  const { version } = await doc('a.md');
+  const made = await call('POST', '/api/comments', { path: 'a.md', line: 1, quote: 'A', text: 'why?', version });
+  assert.equal(made.status, 201);
+  assert.equal(await fs.readFile(path.join(root, 'a.md'), 'utf8'), '# A\n');
+  assert.deepEqual((await doc('a.md')).comments.map((c) => c.text), ['why?']);
+});
+
+test('a comment is handled, reopened with its history, handled again and accepted out of the file', async (t) => {
+  const { root, call, file, doc, add } = await start(t);
+  const { id } = (await add()).json;
+  for (const [verb, body] of [['resolve', { outcome: 'done' }], ['resolve', { outcome: 'fixed', note: 3 }]]) {
+    assert.equal((await call('POST', `/api/comments/${id}/${verb}`, body)).status, 400);
+  }
+  assert.equal((await call('POST', '/api/comments/c_0000/accept', {})).status, 404);
+  assert.equal((await call('GET', `/api/comments/${id}/resolve`)).status, 405);
+
+  await fs.writeFile(path.join(root, 'd.csv'), 'a,b\n1,3\n');
+  const handled = await call('POST', `/api/comments/${id}/resolve`, { outcome: 'answered', note: 'see b', author: 'claude' });
+  assert.equal(handled.status, 200);
+  assert.equal(handled.json.status, 'answered');
+  assert.deepEqual(handled.json.replies.map((r) => [r.author, r.text]), [['user', 'see b']]);
+
+  const reopened = (await call('POST', `/api/comments/${id}/reopen`, { note: 'not yet' })).json;
+  assert.equal(reopened.status, null);
+  assert.deepEqual(reopened.replies.map((r) => r.text), ['see b', 'not yet']);
+  assert.match(await fs.readFile(file, 'utf8'), /^\*\*user · .+ · v[0-9a-f]{8}:\*\* not yet$/m);
+
+  const change = (await call('GET', `/api/comments/${id}/change`)).json;
+  assert.equal(change.available, true);
+  assert.deepEqual(change.hunks[0].lines.map((l) => l.kind + l.text), [' a,b', '-1,2', '+1,3']);
+
+  const snapshots = path.join(root, '.reviewdesk', 'snapshots');
+  assert.equal((await fs.readdir(snapshots)).length, 2);
+  assert.equal((await call('POST', `/api/comments/${id}/accept`, {})).status, 200);
+  assert.deepEqual((await doc()).comments, []);
+  assert.deepEqual(await fs.readdir(snapshots), []);
+});
+
+test('a comment marked fixed whose passage did not change is flagged', async (t) => {
+  const { root, call, doc, add } = await start(t);
+  const { id } = (await add()).json;
+  await call('POST', `/api/comments/${id}/resolve`, { outcome: 'fixed' });
+  assert.equal((await doc()).comments[0].unchanged, true);
+
+  await call('POST', `/api/comments/${id}/reopen`, {});
+  await fs.writeFile(path.join(root, 'd.csv'), 'a,b\n1,9\n');
+  await call('POST', `/api/comments/${id}/resolve`, { outcome: 'fixed' });
+  assert.equal((await doc()).comments[0].unchanged, false);
+});
+
+test('every lock of a write guards resolve, accept and reopen', async (t) => {
+  const { call, add, doc } = await start(t);
+  const { id } = (await add()).json;
+  for (const verb of ['resolve', 'accept', 'reopen']) {
+    const body = { outcome: 'fixed' };
+    assert.equal((await call('POST', `/api/comments/${id}/${verb}`, body, { Origin: 'http://evil.example' })).status, 403, verb);
+    assert.equal((await call('POST', `/api/comments/${id}/${verb}`, body, { 'Content-Type': 'text/plain' })).status, 415, verb);
+  }
+  assert.equal((await doc()).comments[0].status, null);
+  const locked = await start(t, { readOnly: true });
+  assert.equal((await locked.call('POST', `/api/comments/${id}/accept`, {})).status, 403);
+});
+
+test('a comment follows its passage when the document is edited outside the page, unless read-only', async (t) => {
+  const { root, file, doc, call } = await start(t);
+  await fs.writeFile(path.join(root, 'a.md'), '# A\n\nfirst para\n\nthe passage\n');
+  const { version } = await doc('a.md');
+  await call('POST', '/api/comments', { path: 'a.md', line: 3, quote: 'the passage', text: 'x', version });
+  assert.equal((await doc('a.md')).comments[0].location, 'line 5', 'stored at the line the quote starts on');
+
+  await fs.writeFile(path.join(root, 'a.md'), '# A\n\nnew\n\nlines\n\nfirst para\n\nthe passage\n');
+  const locked = createApp({ root, plugins: await loadPlugins([], { root, appVersion: APP_VERSION }), readOnly: true });
+  const { port } = await listen(locked, { port: 0, host: '127.0.0.1' });
+  t.after(() => new Promise((r) => locked.close(r)));
+  const seen = await (await fetch(`http://127.0.0.1:${port}/api/file?path=a.md`)).json();
+  assert.equal(seen.comments[0].location, 'line 9');
+  assert.match(await fs.readFile(file, 'utf8'), / · line 5 · /);
+
+  assert.equal((await doc('a.md')).comments[0].location, 'line 9');
+  assert.match(await fs.readFile(file, 'utf8'), / · line 9 · /);
 });

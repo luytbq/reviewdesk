@@ -20,7 +20,6 @@ The declaration is static, in the manifest, so the core knows every type before 
 2. title: the name of this view in the view switcher, for a file that several types claim.
 3. editable: whether the file may be edited. Without it the file is read-only, and the core refuses to save it.
 4. maxBytes: the size limit, never above the core's 5 MB, which is the default.
-5. inlineComments: the format can hold a comment as an HTML comment line. Every other type keeps its comments in the comment file (comments.md). Only markdown sets it, and it goes away when markdown moves to the comment file too.
 
 The registry in src/documents merges the declarations of every enabled plugin. The tree, search, the document routes and links between documents all ask the registry, and nothing else tests an extension.
 

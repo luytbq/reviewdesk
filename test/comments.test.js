@@ -1,55 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
-  COMMENT_PREFIX,
-  followBlock,
-  formatComment,
-  insertComment,
-  parseComment,
-  replaceComment,
-  shortenQuote,
-} from '../web/comments.js';
-import { renderMarkdown } from '../plugins/markdown/markdown.js';
-
-const dataOf = (comment) => comment.slice('<!--'.length, -'-->'.length);
-
-/** Comment on the block holding `needle`, at the place the markdown renderer gives it. */
-function commentOn(source, needle, text = 'fix') {
-  const { html } = renderMarkdown(source, 'a.md');
-  const before = html.slice(0, html.indexOf(needle));
-  const tag = [...before.matchAll(/<\w+[^>]* data-line="[^>]*>|<!--rd-lines .*?-->/g)].at(-1)[0];
-  const attr = (name) => new RegExp(` data-line-${name}="([^"]*)"`).exec(tag)?.[1];
-  const { note, indent } = tag.startsWith('<!--')
-    ? JSON.parse(tag.slice('<!--rd-lines '.length, -3))
-    : { note: Number(attr('note') ?? attr('end')), indent: attr('indent') ?? '' };
-  return insertComment(source, note, indent, formatComment({ quote: '', text }));
-}
-
-const C = `<!-- ${COMMENT_PREFIX} fix -->`;
-
-test('a comment is one line, opens with the prefix, and reads back as it was typed', () => {
-  const comment = formatComment({ quote: 'the old way', text: 'say why' });
-  assert.equal(comment, '<!-- [markdown-explorer-comment] on "the old way": say why -->');
-
-  for (const [quote, text] of [
-    ['say "hi": now \\ then', 'one\ntwo'],
-    ['a --> b', 'ends --> early, --!> too, <!-- nested -->'],
-    ['&gt; & &amp;gt;', '&lt;!-- as typed'],
-    ['', 'no quote'],
-  ]) {
-    const full = formatComment({ quote, text });
-    assert.equal(full.includes('\n'), false);
-    assert.equal(full.indexOf('-->'), full.length - 3);
-    assert.equal(full.includes('--!>'), false);
-    assert.deepEqual(parseComment(dataOf(full)), { quote, text });
-  }
-});
-
-test('a comment that is not ours is not parsed as one', () => {
-  assert.equal(parseComment(' @config '), null);
-  assert.equal(parseComment(' about [markdown-explorer-comment] '), null);
-});
+import { anchorLine } from '../src/comments/anchor.js';
+import { passageChange } from '../src/comments/change.js';
+import { diffLines } from '../src/shared/line-diff.js';
+import { shortenQuote } from '../web/comments.js';
 
 test('a long quote keeps both ends and never splits a character', () => {
   const quote = shortenQuote(`start ${'😀'.repeat(300)} end`);
@@ -58,65 +13,51 @@ test('a long quote keeps both ends and never splits a character', () => {
   assert.ok([...quote].length < 200);
 });
 
-test('a comment goes on the line under its block', () => {
-  assert.equal(commentOn('# T\n\none\ntwo\n\nthree\n', 'one'), `# T\n\none\ntwo\n${C}\n\nthree\n`);
-  assert.equal(commentOn('---\ntitle: x\n---\n\none\n', 'one'), `---\ntitle: x\n---\n\none\n${C}\n`);
-  assert.equal(commentOn('last', 'last'), `last\n${C}`);
+test('a quote is found again in the source, past the marks markdown renders away, nearest its line hint', () => {
+  const source = '# T\n\nsome **text** here\n\n- x\n- some text here\n';
+  assert.equal(anchorLine(source, { location: 'line 3', quote: 'some text here' }), 3);
+  assert.equal(anchorLine(source, { location: 'line 6', quote: 'some text here' }), 6);
+  assert.equal(anchorLine(source, { location: 'line 1', quote: 'some text here' }), 3);
+  assert.equal(anchorLine('new\nlines\nabove\nsome text\n', { location: 'line 1', quote: 'some text … gone' }), 4);
+  assert.equal(anchorLine(source, { location: 'line 3', quote: 'not there' }), null);
 });
 
-test('a second comment goes after the first', () => {
-  const once = commentOn('one\n', 'one', 'first');
-  assert.match(commentOn(once, 'one', 'second'), /first -->\n<!-- .*second -->\n$/);
+test('a quote that repeats a hundred thousand times is anchored without visiting every one', () => {
+  const source = `${'1,1\n'.repeat(100_000)}x\n`;
+  const started = performance.now();
+  assert.equal(anchorLine(source, { location: 'line 50000', quote: '1' }), 50000);
+  assert.ok(performance.now() - started < 2000);
 });
 
-test('a comment never lands inside a table or a blockquote', () => {
-  assert.equal(commentOn('| a |\n|---|\n| 1 |\n| 2 |\n\nx\n', '1'), `| a |\n|---|\n| 1 |\n| 2 |\n${C}\n\nx\n`);
-  assert.equal(commentOn('> - one\n> - two\n\nx\n', 'one'), `> - one\n> - two\n${C}\n\nx\n`);
-});
-
-test('a comment on a list item stays in the item and above what is nested under it', () => {
-  assert.equal(commentOn('- one\n  - sub\n- two\n', 'one'), `- one\n  ${C}\n  - sub\n- two\n`);
-  assert.equal(commentOn('- one\n  - sub\n- two\n', 'sub'), `- one\n  - sub\n    ${C}\n- two\n`);
-  assert.equal(commentOn('1. one\n\n2. two\n', 'one'), `1. one\n   ${C}\n\n2. two\n`);
-});
-
-test('a comment on code goes after the fence, or before one that never closes', () => {
-  assert.equal(commentOn('```\ncode\n```\n', 'code'), `\`\`\`\ncode\n\`\`\`\n${C}\n`);
-  assert.equal(commentOn('a\n\n```\ncode\n', 'code'), `a\n\n${C}\n\`\`\`\ncode\n`);
-});
-
-test('a comment on raw html goes after that html', () => {
-  assert.equal(commentOn('a\n\n<div>\nraw\n</div>\n\nb\n', 'raw'), `a\n\n<div>\nraw\n</div>\n${C}\n\nb\n`);
-});
-
-test('a comment stays out of an md-to-docx @style paragraph', () => {
-  const styled = '<!-- @style align=center -->\nTitle\n<!-- /style -->\n\nx\n';
-  assert.equal(commentOn(styled, 'Title'), `<!-- @style align=center -->\nTitle\n<!-- /style -->\n${C}\n\nx\n`);
-
-  const next = '<!-- @style bold /-->\nTitle\n';
-  assert.equal(insertComment(next, 1, '', C), `${C}\n${next}`);
-
-  // Shown as an example in a fence, it styles nothing.
-  const fenced = '```\n<!-- @style bold -->\n```\n\npara\n';
-  assert.equal(commentOn(fenced, 'para'), `${fenced}${C}\n`);
-});
-
-test('deleting a comment leaves the file as it was before it', () => {
-  for (const [source, needle] of [['- one\n- two\n', 'one'], ['one\n\ntwo\n', 'one'], ['last', 'last']]) {
-    assert.equal(replaceComment(commentOn(source, needle), C, 0, null), source);
+test('the line diff is minimal and reproduces the new text', () => {
+  const apply = (a, b, hunks) => {
+    const out = [];
+    let i = 0;
+    for (const h of hunks) {
+      out.push(...a.slice(i, h.oldStart - 1), ...b.slice(h.newStart - 1, h.newStart - 1 + h.newLines));
+      i = h.oldStart - 1 + h.oldLines;
+    }
+    return [...out, ...a.slice(i)];
+  };
+  for (let n = 0; n < 500; n++) {
+    const random = () => Array.from({ length: (n * 7) % 13 }, (_, i) => 'abc'[(n * 31 + i * i) % 3]);
+    const a = random();
+    const b = random().reverse();
+    assert.deepEqual(apply(a, b, diffLines(a, b)), b);
   }
-  assert.equal(replaceComment(`a ${C} b\n`, C, 0, null), 'a  b\n');
-  assert.equal(replaceComment('gone\n', C, 0, null), null);
+  const edits = diffLines([...'abcabba'], [...'cbabac']).reduce((sum, h) => sum + h.oldLines + h.newLines, 0);
+  assert.equal(edits, 5);
 });
 
-test('of two identical comments, the one at or after the line is the one changed', () => {
-  assert.equal(replaceComment(`a\n${C}\n\nb\n${C}\n`, C, 3, null), `a\n${C}\n\nb\n`);
-});
+test('the change shown for a comment is the hunks around its passage, and says when the passage itself is untouched', () => {
+  const before = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven'].join('\n');
+  const fixed = before.replace('three', 'THREE').replace('eleven', 'ELEVEN');
+  const change = passageChange(before, fixed, { location: 'line 3', quote: 'three' });
+  assert.equal(change.unchanged, false);
+  assert.deepEqual(change.hunks.map((h) => h.lines.map((l) => l.kind + l.text)), [[' one', ' two', '-three', '+THREE', ' four', ' five', ' six']]);
 
-test('a block is followed through edits elsewhere, and given up on once it changed', () => {
-  const place = { line: 2, note: 3 };
-  assert.equal(followBlock('a\n\nb\n', 'a\n\nb\n', place), 3);
-  assert.equal(followBlock('a\n\nb\n', 'new\n\na\n\nb\n', place), 5);
-  assert.equal(followBlock('a\r\n\r\nb\r\n', 'a\n\nb\n', place), 3);
-  assert.equal(followBlock('a\n\nb\n', 'a\n\nB\n', place), null);
+  const elsewhere = passageChange(before, before.replace('six', 'SIX'), { location: 'line 3', quote: 'three' });
+  assert.equal(elsewhere.unchanged, true);
+  assert.equal(elsewhere.hunks.length, 1, 'three lines away is still shown');
+  assert.equal(passageChange(before, before, { location: 'line 3', quote: 'three' }).unchanged, true);
 });

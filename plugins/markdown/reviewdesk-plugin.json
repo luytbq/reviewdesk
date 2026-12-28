@@ -10,8 +10,7 @@
         "id": "markdown.document",
         "title": "Document",
         "extensions": [".md", ".markdown", ".mdown", ".mkd"],
-        "editable": true,
-        "inlineComments": true
+        "editable": true
       }
     ]
   }

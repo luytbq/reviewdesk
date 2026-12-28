@@ -1,7 +1,9 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import path from 'node:path';
 
+import { formatCommentFile } from '../src/shared/comment-file.js';
 import { launch, menuItem, saveOnDisk, scrollPart, scrollTop, spySettled } from './helpers.js';
 
 let root;
@@ -13,6 +15,9 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(() => stop());
+
+// Each test starts with no comments; the documents it writes are its own.
+test.beforeEach(() => fs.rm(path.join(root, '.reviewdesk'), { recursive: true, force: true }));
 
 const FILLER = Array.from({ length: 40 }, (_, i) => `Filler ${i + 1}.`).join('\n\n');
 const DOC = `# Review
@@ -34,6 +39,42 @@ const FIRST = 'First paragraph with a weak claim in it.';
 const composer = (page) => page.locator('body > #composer');
 const cards = (page) => page.locator('#doc .rd-comment');
 const onDisk = () => fs.readFile(path.join(root, 'review.md'), 'utf8');
+const commentFile = (at = root) => fs.readFile(path.join(at, '.reviewdesk', 'comments.md'), 'utf8').catch(() => '');
+
+let planted = 0;
+/** Comments as a clone or another session left them in the comment file. */
+async function plant(rel, comments, at = root) {
+  await fs.mkdir(path.join(at, '.reviewdesk'), { recursive: true });
+  const docs = [{ path: rel, comments: comments.map(([line, quote, text]) => ({
+    id: `c_${(++planted).toString(16).padStart(4, '0')}`,
+    location: `line ${line}`,
+    author: 'user',
+    time: '2026-12-01 10:00',
+    version: null,
+    status: null,
+    quote,
+    text,
+    replies: [],
+  })) }];
+  await fs.writeFile(path.join(at, '.reviewdesk', 'comments.md'), formatCommentFile(docs));
+}
+
+/** A request the way another client of the server makes it, Origin and all. */
+const call = (method, url, body) =>
+  new Promise((resolve, reject) => {
+    const { port } = new URL(base);
+    const req = http.request(
+      { host: '127.0.0.1', port, method, path: url, headers: { 'Content-Type': 'application/json', Origin: base } },
+      (res) => {
+        let text = '';
+        res.on('data', (c) => (text += c));
+        res.on('end', () => resolve({ status: res.statusCode, json: text ? JSON.parse(text) : null }));
+      },
+    );
+    req.on('error', reject);
+    req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+const onlyComment = async () => (await call('GET', '/api/file?path=review.md')).json.comments[0];
 
 async function open(page, at = base) {
   await saveOnDisk(root, 'review.md', DOC);
@@ -77,14 +118,13 @@ async function comment(page, passage, text) {
   await expect(composer(page)).toBeHidden();
 }
 
-test('a comment on a selection is written under its block, shown, and marked', async ({ page }) => {
+test('a comment on a selection goes to the comment file, never into the document, and is shown and marked', async ({ page }) => {
   await open(page);
   await comment(page, 'weak claim', 'cite a source\nor cut it');
 
-  expect(await onDisk()).toBe(
-    DOC.replace(FIRST, `${FIRST}\n<!-- [markdown-explorer-comment] on "weak claim": cite a source<br>or cut it -->`),
-  );
-  await expect(cards(page)).toHaveCount(1); // the one in the code block is an example, not a comment
+  expect(await onDisk()).toBe(DOC);
+  expect(await commentFile()).toMatch(/^### c_[0-9a-f]+ · line 3 · user · .+\n> weak claim\n\ncite a source\nor cut it\n$/m);
+  await expect(cards(page)).toHaveCount(1); // the comment line in the code block is markdown-explorer's, and text
   await expect(cards(page)).toHaveText('cite a source\nor cut it'); // the remark alone, the passage is marked above it
   expect(await page.evaluate(() => [...CSS.highlights.get('rd-comment')].map(String))).toEqual(['weak claim']);
 });
@@ -103,7 +143,7 @@ test('a word repeated in its table is quoted with enough around it to find the o
   await composer(page).getByRole('button', { name: 'Save' }).click();
   await expect(cards(page)).toHaveCount(1);
 
-  expect(await onDisk()).toContain('<!-- [markdown-explorer-comment] on "by CAS": spell it out -->');
+  expect(await commentFile()).toContain('> by CAS\n\nspell it out');
   expect(await page.evaluate(() => [...CSS.highlights.get('rd-comment')].map(String))).toEqual(['by CAS']);
 });
 
@@ -114,7 +154,7 @@ test('a triple click comments on its own paragraph, not the next', async ({ page
   await composer(page).locator('textarea').fill('rewrite');
   await page.keyboard.press('ControlOrMeta+Enter');
   await expect(cards(page)).toHaveCount(1);
-  expect(await onDisk()).toContain(`${FIRST}\n<!-- [markdown-explorer-comment] on "${FIRST}": rewrite -->`);
+  expect(await commentFile()).toContain(`> ${FIRST}\n\nrewrite`);
 });
 
 test('commenting leaves the page scrolled where it was', async ({ page }) => {
@@ -128,8 +168,8 @@ test('commenting leaves the page scrolled where it was', async ({ page }) => {
 
   // Hold the answer until the watcher has reported the write, so its event cannot
   // win the race and reload to the section heading.
-  await page.route('**/api/file?*', async (route) => {
-    if (route.request().method() !== 'PUT') return route.continue();
+  await page.route('**/api/comments', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
     const response = await route.fetch();
     await new Promise((resolve) => setTimeout(resolve, 500));
     await route.fulfill({ response });
@@ -158,7 +198,7 @@ test('a comment can be edited and deleted', async ({ page }) => {
   await composer(page).locator('textarea').fill('second try');
   await composer(page).getByRole('button', { name: 'Save' }).click();
   await expect(cards(page)).toContainText('second try');
-  expect(await onDisk()).toContain('on "weak claim": second try -->');
+  expect(await commentFile()).toContain('> weak claim\n\nsecond try');
 
   page.once('dialog', (dialog) => dialog.accept());
   // The marked passage answers for its card.
@@ -170,15 +210,17 @@ test('a comment can be edited and deleted', async ({ page }) => {
   await page.mouse.click(passage.x, passage.y, { button: 'right' });
   await menuItem(page, 'Delete comment').click();
   await expect(cards(page)).toHaveCount(0);
+  expect(await commentFile()).not.toContain('weak claim');
   expect(await onDisk()).toBe(DOC);
 });
 
-test('a comment removed on disk leaves the page', async ({ page }) => {
+test('a comment whose passage is rewritten on disk stays, labelled as changed', async ({ page }) => {
   await open(page);
   await comment(page, 'weak claim', 'cite a source');
   await saveOnDisk(root, 'review.md', DOC.replace('a weak claim', 'a sourced claim'));
   await expect(page.locator('#doc')).toContainText('a sourced claim');
-  await expect(cards(page)).toHaveCount(0);
+  await expect(cards(page)).toHaveCount(1);
+  await expect(cards(page).locator('.rd-comment-lost')).toHaveText('This passage changed: weak claim');
 });
 
 test('a comment finds its paragraph again when the file moves underneath it', async ({ page }) => {
@@ -193,7 +235,8 @@ test('a comment finds its paragraph again when the file moves underneath it', as
   await composer(page).getByRole('button', { name: 'Save' }).click();
 
   await expect(cards(page)).toHaveCount(1);
-  expect(await onDisk()).toBe(moved.replace(FIRST, `${FIRST}\n<!-- [markdown-explorer-comment] on "weak claim": cite -->`));
+  expect(await onDisk()).toBe(moved);
+  expect(await commentFile()).toMatch(/ · line 5 · user · .+\n> weak claim\n/);
 });
 
 test('a comment whose paragraph was rewritten is refused and kept', async ({ page }) => {
@@ -209,13 +252,14 @@ test('a comment whose paragraph was rewritten is refused and kept', async ({ pag
 
   await expect(composer(page).locator('.composer-error')).toContainText('changed on disk');
   await expect(composer(page).locator('textarea')).toHaveValue('cite');
-  expect(await onDisk()).toBe(rewritten);
+  expect(await commentFile()).toBe('');
 });
 
 test('read-only shows comments and offers no way to write one', async ({ page }) => {
   const other = await launch({ readOnly: true });
   try {
-    await saveOnDisk(other.root, 'review.md', `${FIRST}\n<!-- [markdown-explorer-comment] cite -->\n`);
+    await saveOnDisk(other.root, 'review.md', `${FIRST}\n`);
+    await plant('review.md', [[1, 'weak claim', 'cite']], other.root);
     await page.goto(`${other.base}/?path=review.md`);
     await expect(cards(page)).toContainText('cite');
     await cards(page).click({ button: 'right' });
@@ -230,7 +274,7 @@ test('read-only shows comments and offers no way to write one', async ({ page })
   }
 });
 
-test('the watcher reporting our comment mid-reload does not start a second reload', async ({ page }) => {
+test('the comment file reporting our own comment does not start a second reload', async ({ page }) => {
   await open(page);
   let renders = 0;
   await page.route('**/api/file?*', async (route) => {
@@ -279,8 +323,8 @@ test('Ctrl+K comments on the selection', async ({ page }) => {
 });
 
 test('Ctrl+K on a marked passage edits its comment', async ({ page }) => {
+  await plant('review.md', [[3, 'weak claim', 'cite it']]);
   await open(page);
-  await saveOnDisk(root, 'review.md', DOC.replace(FIRST, `${FIRST}\n<!-- [markdown-explorer-comment] on "weak claim": cite it -->`));
   await expect(cards(page)).toHaveCount(1);
   await select(page, 'claim');
   await page.evaluate(() => getSelection().collapseToStart()); // where a click on the word leaves it
@@ -296,9 +340,7 @@ test('Ctrl+K with nothing selected does nothing', async ({ page }) => {
   await expect(composer(page)).toBeHidden();
 });
 
-const THREE = `${DOC.replace(FIRST, `${FIRST}\n<!-- [markdown-explorer-comment] on "weak claim": near the top -->`)
-  .replace('Filler 20.', 'Filler 20.\n<!-- [markdown-explorer-comment] on "Filler 20.": in the middle -->')
-  .replace('Filler 30.', 'Filler 30.\n<!-- [markdown-explorer-comment] no passage -->')}`;
+const THREE = [[3, 'weak claim', 'near the top'], [51, 'Filler 20.', 'in the middle'], [71, 'Filler 30.', 'further down']];
 const items = (page) => page.locator('#comment-list button');
 
 /** Where an element sits in the document pane, 0 at the top and 1 at the foot. */
@@ -312,12 +354,13 @@ test('the Comments tab lists the comments and scrolls to the one clicked', async
   await open(page);
   await expect(page.locator('#toc')).toBeVisible(); // the outline is the default
   await expect(page.locator('#comment-count')).toHaveText('');
-  await saveOnDisk(root, 'review.md', THREE);
+  await plant('review.md', THREE);
+  await page.reload();
   await expect(page.locator('#comment-count')).toHaveText('3');
 
   await page.getByRole('button', { name: 'Comments' }).click();
   await expect(page.locator('#toc')).toBeHidden();
-  await expect(items(page)).toHaveText(['near the top', 'in the middle', 'no passage']);
+  await expect(items(page)).toHaveText(['near the top', 'in the middle', 'further down']);
 
   for (const i of [1, 2, 0]) {
     await items(page).nth(i).click();
@@ -330,13 +373,59 @@ test('the Comments tab lists the comments and scrolls to the one clicked', async
   await expect(page.locator('#comment-list')).toBeHidden();
 });
 
-test('the list follows the document: emptied with the file, and by the agent', async ({ page }) => {
+test('a comment handled elsewhere shows how, and Accept takes it out of the page and the file', async ({ page }) => {
   await open(page);
   await comment(page, 'weak claim', 'cite');
   await page.getByRole('button', { name: 'Comments' }).click();
   await expect(items(page)).toHaveText(['cite']);
-  await saveOnDisk(root, 'review.md', DOC);
+
+  // as Claude does through its plugin: no document changes, and the page still hears of it
+  const { id } = await onlyComment();
+  await call('POST', `/api/comments/${id}/resolve`, { outcome: 'answered', note: 'see section 2' });
+  await expect(cards(page).locator('.rd-comment-state')).toHaveText('Answered by user');
+  await expect(cards(page).locator('.rd-comment-reply')).toContainText('see section 2');
+  await expect(items(page)).toHaveText(['Answered: cite']);
+
+  await cards(page).getByRole('button', { name: 'Accept' }).click();
+  await expect(cards(page)).toHaveCount(0);
   await expect(page.locator('#comment-list')).toHaveText('No comments.');
+  expect(await commentFile()).not.toContain('cite');
+});
+
+test('Reopen sends a handled comment back to open with the reason in its history', async ({ page }) => {
+  await open(page);
+  await comment(page, 'weak claim', 'cite');
+  const { id } = await onlyComment();
+  await call('POST', `/api/comments/${id}/resolve`, { outcome: 'declined', note: 'it is cited below' });
+  await expect(cards(page).locator('.rd-comment-state')).toHaveText('Declined by user');
+
+  await cards(page).getByRole('button', { name: 'Reopen' }).click();
+  await composer(page).locator('textarea').fill('it is not');
+  await composer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(cards(page).locator('.rd-comment-state')).toHaveCount(0);
+  await expect(cards(page).locator('.rd-comment-reply')).toHaveText([/it is cited below/, /it is not/]);
+  expect((await onlyComment()).status).toBe(null);
+});
+
+test('Show change puts the lines of the passage before and after the fix under the card, and an untouched fix is flagged', async ({ page }) => {
+  await open(page);
+  await comment(page, 'weak claim', 'cite');
+  const { id } = await onlyComment();
+  await call('POST', `/api/comments/${id}/resolve`, { outcome: 'fixed' });
+  await expect(cards(page).locator('.rd-comment-flag')).toHaveText('Marked fixed, but the passage reads the same');
+
+  await call('POST', `/api/comments/${id}/reopen`, {});
+  await saveOnDisk(root, 'review.md', DOC.replace('a weak claim', 'a claim (Smith 2020)'));
+  await call('POST', `/api/comments/${id}/resolve`, { outcome: 'fixed', note: 'cited' });
+  await expect(cards(page).locator('.rd-comment-state')).toHaveText('Fixed by user');
+  await expect(cards(page).locator('.rd-comment-flag')).toHaveCount(0);
+
+  await cards(page).getByRole('button', { name: 'Show change' }).click();
+  const change = cards(page).locator('.rd-comment-change');
+  await expect(change.locator('.del')).toHaveText(`- ${FIRST}\n`);
+  await expect(change.locator('.ins')).toHaveText('+ First paragraph with a claim (Smith 2020) in it.\n');
+  await cards(page).getByRole('button', { name: 'Show change' }).click();
+  await expect(change).toHaveCount(0);
 });
 
 test.describe('on a touchscreen', () => {
@@ -350,7 +439,7 @@ test.describe('on a touchscreen', () => {
     await composer(page).locator('textarea').fill('cite');
     await composer(page).getByRole('button', { name: 'Save' }).tap();
     await expect(composer(page)).toBeHidden();
-    expect(await onDisk()).toContain('on "weak claim": cite -->');
+    expect(await commentFile()).toContain('> weak claim\n\ncite');
 
     await cards(page).tap();
     await menuItem(page, 'Edit comment').tap();
@@ -360,8 +449,8 @@ test.describe('on a touchscreen', () => {
   });
 
   test('picking from the list closes the drawer over the comment', async ({ page }) => {
+    await plant('review.md', THREE);
     await open(page);
-    await saveOnDisk(root, 'review.md', THREE);
     await expect(cards(page)).toHaveCount(3);
     await page.locator('#open-right').tap();
     await page.getByRole('button', { name: 'Comments' }).tap();
@@ -399,22 +488,23 @@ test('a mouse selection raises no button', async ({ page }) => {
   await expect(page.locator('body > #comment-button')).toBeHidden();
 });
 
-test('the explorer marks a file once it holds a comment, and unmarks it when resolved', async ({ page }) => {
+test('the explorer marks a file once it holds a comment, and unmarks it when accepted', async ({ page }) => {
   const row = page.locator('#tree a.file[data-path="review.md"]');
   await open(page);
-  await expect(row).not.toHaveAttribute('data-comments'); // the fenced example is not a comment
+  await expect(row).not.toHaveAttribute('data-comments');
 
   await comment(page, 'weak claim', 'cite a source');
   await expect(row).toHaveAttribute('data-comments', '1');
 
-  // An agent resolving it on disk reaches the explorer through the open file's stream.
-  await saveOnDisk(root, 'review.md', DOC);
+  // Accepted from another page: this one hears of it through the comment file's change.
+  await call('POST', `/api/comments/${(await onlyComment()).id}/accept`, {});
   await expect(row).not.toHaveAttribute('data-comments');
 });
 
 test('a closed directory hints at the comments inside it, an open one leaves that to its files', async ({ page }) => {
   await fs.mkdir(path.join(root, 'drafts'), { recursive: true });
-  await saveOnDisk(root, 'drafts/plan.md', '# Plan\n\nStep.\n<!-- [markdown-explorer-comment] on "Step": which? -->\n');
+  await saveOnDisk(root, 'drafts/plan.md', '# Plan\n\nStep.\n');
+  await plant('drafts/plan.md', [[3, 'Step', 'which?']]);
   try {
     await open(page);
     const summary = page.locator('#tree details[data-path="drafts"] > summary');
@@ -429,8 +519,9 @@ test('a closed directory hints at the comments inside it, an open one leaves tha
     }).toPass();
     await expect(summary).toHaveClass(/has-comments/);
 
-    // A directory that appeared after the expanded set was saved arrives closed.
+    // Whether drafts/ arrives open depends on whether the expanded set was saved before it existed.
     const details = page.locator('#tree details[data-path="drafts"]');
+    if (await details.getAttribute('open') !== null) await summary.click();
     await expect(details).not.toHaveAttribute('open');
     expect(await ring()).not.toBe('none');
 

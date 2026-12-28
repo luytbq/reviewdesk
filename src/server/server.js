@@ -6,7 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createAuth, createTokenAuth } from './auth.js';
-import { CommentConflict, CommentStore } from '../comments/store.js';
+import { anchorLine } from '../comments/anchor.js';
+import { passageChange } from '../comments/change.js';
+import { CommentConflict, CommentStore, OUTCOMES } from '../comments/store.js';
 import { CommentFileError } from '../shared/comment-file.js';
 import { PathError, isContained, safeResolve, toNative, toPosix } from '../workspace/paths.js';
 import { configDir } from '../plugins/config.js';
@@ -27,7 +29,12 @@ export const APP_VERSION = JSON.parse(
 
 const MAX_LOGIN_BYTES = 4096;
 const MAX_COMMENT_BYTES = 64 * 1024;
-const COMMENT_ROUTE_RE = /^\/api\/comments\/(c_[0-9a-f]{4,16})$/;
+const COMMENT_ROUTE_RE = /^\/api\/comments\/(c_[0-9a-f]{4,16})(?:\/(resolve|accept|reopen|change))?$/;
+const COMMENT_ACTIONS = new Set(['resolve', 'accept', 'reopen']);
+const PASSAGE_GONE = 'That passage has changed on disk since. Copy your comment, close this, and select it again.';
+
+/** The document a comment is on cannot be read, so its state cannot be recorded against it. */
+class CommentGone extends Error {}
 const UNCLAIMED = 'No plugin opens this file type';
 
 const LOOPBACK_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
@@ -264,7 +271,15 @@ export function createApp({
   // files holding comments; inside the cached second it would get the old answer.
   const watcher = new Watcher({ onChange: clearTreeCache });
   const mount = normalizePrefix(prefix);
-  const comments = new CommentStore(root);
+  // The plugins' store when there are plugins: one queue for every writer of the comment file.
+  const comments = plugins?.comments ?? new CommentStore(root);
+  // Every page's event stream: a comment handled by Claude through a plugin
+  // changes no document, so no watcher would tell the page.
+  const streams = new Set();
+  const stopComments = comments.onChange(() => {
+    clearTreeCache();
+    for (const res of streams) res.write(`data: ${JSON.stringify({ type: 'comments-changed' })}\n\n`);
+  });
   const relOf = (abs) => toPosix(path.relative(root, abs));
 
   // The configuration directory holds the plugin list: a page that could write
@@ -337,16 +352,32 @@ export function createApp({
       title,
       hasMermaid,
       editable: type.editable,
-      inlineComments: type.inlineComments,
-      ...(type.inlineComments ? {} : await storedComments(relOf(abs))),
+      ...(await storedComments(relOf(abs), buf.toString('utf8'))),
       mtime: stat.mtimeMs,
       version: versionOf(buf),
     });
   }
 
-  async function storedComments(rel) {
+  /**
+   * The document's comments, each line hint moved to where its quote now
+   * stands in `text` and written back, unless the server is read-only.
+   */
+  async function storedComments(rel, text) {
     try {
-      return { comments: await comments.list(rel) };
+      const list = await comments.list(rel);
+      for (const comment of list) {
+        const line = anchorLine(text, comment);
+        if (line === null || comment.location === `line ${line}`) continue;
+        comment.location = `line ${line}`;
+        if (!readOnly) await comments.relocate(comment.id, line).catch(() => {});
+      }
+      for (const comment of list) {
+        if (comment.status !== 'fixed') continue;
+        const before = await comments.readSnapshot(comment.version);
+        const after = await comments.readSnapshot(comment.replies.at(-1)?.version);
+        if (before !== null && after !== null) comment.unchanged = passageChange(before, after, comment).unchanged;
+      }
+      return { comments: list };
     } catch (err) {
       // The document itself is fine, so it still opens.
       return { comments: [], commentsError: commentProblem(err) };
@@ -362,52 +393,109 @@ export function createApp({
   }
 
   /**
-   * Add, edit or delete a stored comment, under the same locks as a write and in
-   * the same order. The author is the channel the request came through, never
-   * something the body claims: this route is the page, so it is the user.
+   * Every change to a stored comment, under the same locks as a write and in
+   * the same order. The author or handler is the channel the request came
+   * through, never something the body claims: this route is the page, so it is
+   * the user. action: null to add, 'edit', 'delete', 'resolve', 'accept', 'reopen'.
    */
-  async function handleComment(req, res, id) {
+  async function handleComment(req, res, id, action) {
     if (readOnly) return sendText(res, 403, 'Read-only. Restart without --read-only to comment.');
     if (!originAllowed(req)) return sendText(res, 403, 'Forbidden origin');
     if (!isJson(req)) return sendText(res, 415, 'Expected application/json');
 
-    let body = null;
+    let body = {};
     if (req.method !== 'DELETE') {
       try {
-        body = JSON.parse(await readBody(req, MAX_COMMENT_BYTES));
+        body = JSON.parse((await readBody(req, MAX_COMMENT_BYTES)) || '{}');
       } catch (err) {
         if (!(err instanceof BodyTooLarge)) return sendText(res, 400, 'Bad request');
         sendText(res, 413, 'Comment too large');
         return req.resume();
       }
-      if (typeof body?.text !== 'string' || body.text.trim() === '') return sendText(res, 400, 'Expected a text');
+      if (body === null || typeof body !== 'object') return sendText(res, 400, 'Bad request');
     }
+    const hasText = typeof body.text === 'string' && body.text.trim() !== '';
+    const note = body.note === undefined ? '' : body.note;
+    if (typeof note !== 'string') return sendText(res, 400, 'Expected the note as a string');
 
     let change;
-    if (id === null) {
-      const { path: rel, line, quote, version, text } = body;
-      if (typeof rel !== 'string' || typeof quote !== 'string' || typeof version !== 'string' || !Number.isInteger(line) || line < 1) {
+    if (action === null) {
+      const { path: rel, line, quote, version } = body;
+      if (!hasText || typeof rel !== 'string' || typeof quote !== 'string' || typeof version !== 'string' || !Number.isInteger(line) || line < 1) {
         return sendText(res, 400, 'Expected { path, line, quote, version, text }');
       }
       const abs = await guardPath(rel);
-      const type = fileTypes.match(rel);
-      if (!type) return sendText(res, 400, UNCLAIMED);
-      if (type.inlineComments) return sendText(res, 400, 'Comments on this file type are written into the file');
-      if ((await fileVersion(abs)) !== version) return sendJson(res, 409, { error: 'conflict' });
-      change = () => comments.add(relOf(abs), { line, quote, text, version, author: 'user' });
+      if (!fileTypes.match(rel)) return sendText(res, 400, UNCLAIMED);
+      const content = await fsp.readFile(abs).catch(() => null);
+      if (content === null) return sendText(res, 404, 'Not found');
+      // The page knows the block; the line the quote itself starts on is what
+      // finds it again. A document that changed since the page rendered it is
+      // fine as long as the quote is still in it.
+      const exact = anchorLine(content.toString('utf8'), { location: `line ${line}`, quote });
+      if (exact === null && versionOf(content) !== version) {
+        return sendJson(res, 409, { error: 'conflict', message: PASSAGE_GONE });
+      }
+      change = () => comments.add(relOf(abs), { line: exact ?? line, quote, text: body.text, content, author: 'user' });
+    } else if (action === 'edit') {
+      if (!hasText) return sendText(res, 400, 'Expected a text');
+      change = () => comments.edit(id, body.text);
+    } else if (action === 'delete' || action === 'accept') {
+      change = () => comments.remove(id);
     } else {
-      change = () => (body ? comments.edit(id, body.text) : comments.remove(id));
+      if (action === 'resolve' && !OUTCOMES.has(body.outcome)) return sendText(res, 400, `Expected an outcome: ${[...OUTCOMES].join(', ')}`);
+      change = async () => {
+        const found = await comments.find(id);
+        if (!found) return undefined;
+        const content = await documentContent(found.path);
+        if (content === null) throw new CommentGone();
+        return action === 'resolve'
+          ? comments.resolve(id, { outcome: body.outcome, note, handler: 'user', content })
+          : comments.reopen(id, { note, content });
+      };
     }
 
     let comment;
     try {
       comment = await change();
     } catch (err) {
+      if (err instanceof CommentGone) return sendText(res, 409, 'The document this comment is on is gone');
       return sendJson(res, 409, { error: 'comments', message: commentProblem(err) });
     }
     if (!comment) return sendText(res, 404, 'No such comment');
     clearTreeCache();
-    sendJson(res, id === null ? 201 : 200, comment);
+    sendJson(res, action === null ? 201 : 200, comment);
+  }
+
+  /** A document's bytes as they are now, or null when it cannot be read. */
+  async function documentContent(rel) {
+    try {
+      return await fsp.readFile(await guardPath(rel));
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * What became of the passage a comment is on: the lines of the snapshot it
+   * was made against and of the one its last reply recorded (or the document
+   * now), each hunk that touches the comment's lines with a few around it.
+   * unchanged says no line of the passage itself changed.
+   */
+  async function handleCommentChange(res, id) {
+    let found;
+    try {
+      found = await comments.find(id);
+    } catch (err) {
+      return sendJson(res, 409, { error: 'comments', message: commentProblem(err) });
+    }
+    if (!found) return sendText(res, 404, 'No such comment');
+    await guardPath(found.path);
+    const { comment } = found;
+    const before = await comments.readSnapshot(comment.version);
+    const last = comment.replies.at(-1);
+    const after = last ? await comments.readSnapshot(last.version) : (await documentContent(found.path))?.toString('utf8') ?? null;
+    if (before === null || after === null) return sendJson(res, 200, { available: false });
+    sendJson(res, 200, { available: true, ...passageChange(before, after, comment) });
   }
 
   /** The document exactly as it sits on disk: frontmatter, HTML comments, all of it. */
@@ -825,10 +913,17 @@ export function createApp({
     res.write(': connected\n\n');
 
     const detach = plugins ? plugins.hub.attach(res) : () => {};
-    if (abs === null) return req.on('close', detach);
+    streams.add(res);
+    if (abs === null) {
+      return req.on('close', () => {
+        detach();
+        streams.delete(res);
+      });
+    }
     const client = await watcher.subscribe(res, { absPath: abs, relPath: relPosix });
     req.on('close', () => {
       detach();
+      streams.delete(res);
       watcher.unsubscribe(client);
     });
   }
@@ -1020,8 +1115,15 @@ export function createApp({
       if (auth && req.method === 'POST' && pathname === '/api/logout') return await handleLogout(req, res);
 
       const commentRoute = COMMENT_ROUTE_RE.exec(pathname);
-      if (commentRoute && (req.method === 'PUT' || req.method === 'DELETE')) return await handleComment(req, res, commentRoute[1]);
-      if (pathname === '/api/comments' && req.method === 'POST') return await handleComment(req, res, null);
+      if (commentRoute) {
+        const [, id, verb = null] = commentRoute;
+        if (verb === 'change' && req.method === 'GET') return await handleCommentChange(res, id);
+        const action =
+          verb === null ? { PUT: 'edit', DELETE: 'delete' }[req.method] : req.method === 'POST' && COMMENT_ACTIONS.has(verb) ? verb : undefined;
+        if (action === undefined) return sendText(res, 405, 'Method not allowed');
+        return await handleComment(req, res, id, action);
+      }
+      if (pathname === '/api/comments' && req.method === 'POST') return await handleComment(req, res, null, null);
 
       // The writes to documents: save, create, delete, folder, duplicate, rename,
       // move. Everything else is read-only.
@@ -1125,7 +1227,10 @@ export function createApp({
     }
   });
 
-  server.on('close', () => watcher.close());
+  server.on('close', () => {
+    watcher.close();
+    stopComments();
+  });
   return server;
 }
 

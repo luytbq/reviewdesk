@@ -2,9 +2,12 @@
  * The text of .reviewdesk/comments.md. Its syntax is in docs/adr/comments.md.
  *
  * A document is { path, comments }, a comment { id, location, author, time,
- * version, status, quote, text }. Whatever does not fit the syntax is an error
- * rather than skipped: the file is written back whole, and a line nobody
- * understood would be lost.
+ * version, status, quote, text, replies }, a reply { author, time, version,
+ * text }. Whatever does not fit the syntax is an error rather than skipped: the
+ * file is written back whole, and a line nobody understood would be lost.
+ *
+ * A body line that would read as a heading or as a reply's opening is written
+ * with one more backslash in front, and read back without it.
  */
 export class CommentFileError extends Error {}
 
@@ -13,6 +16,25 @@ const MARKER_RE = /^<!-- reviewdesk-comments (\d+) -->$/;
 const VERSION = 1;
 const COMMENT_RE =
   /^### (c_[0-9a-f]{4,16}) · (.+?) · ([^·]+) · (\d{4}-\d\d-\d\d \d\d:\d\d)(?: · v([0-9a-f]{8}))?(?: · (fixed|answered|declined))?$/;
+
+const REPLY_RE = /^\*\*([^·*\s][^·*]*?) · (\d{4}-\d\d-\d\d \d\d:\d\d) · v([0-9a-f]{8}):\*\*(?: (.*))?$/;
+const ESCAPED_RE = /^(\\*(?:#|\*\*))/;
+const unescape = (line) => line.replace(/^\\(\\*(?:#|\*\*))/, '$1');
+
+/** A comment's body: its own text, then each reply, in order. */
+function splitBody(lines) {
+  const text = [];
+  const replies = [];
+  for (const line of lines) {
+    const m = REPLY_RE.exec(line);
+    if (m) replies.push({ author: m[1], time: m[2], version: m[3], lines: [m[4] ?? ''] });
+    else (replies.at(-1)?.lines ?? text).push(unescape(line));
+  }
+  return {
+    text: text.join('\n').trim(),
+    replies: replies.map(({ lines: body, ...reply }) => ({ ...reply, text: body.join('\n').trim() })),
+  };
+}
 
 export function parseCommentFile(source) {
   const lines = source.replace(/^\uFEFF/, '').split(/\r?\n/);
@@ -44,8 +66,9 @@ export function parseCommentFile(source) {
       i++;
       const quote = [];
       while (lines[i]?.startsWith('>')) quote.push(lines[i++].replace(/^> ?/, ''));
-      const text = [];
-      while (i < lines.length && !/^##?#? /.test(lines[i])) text.push(lines[i++].replace(/^\\(\\*#)/, '$1'));
+      const body = [];
+      while (i < lines.length && !/^##?#? /.test(lines[i])) body.push(lines[i++]);
+      const { text, replies } = splitBody(body);
       docs.at(-1).comments.push({
         id: m[1],
         location: m[2],
@@ -54,7 +77,8 @@ export function parseCommentFile(source) {
         version: m[5] ?? null,
         status: m[6] ?? null,
         quote: quote.join('\n'),
-        text: text.join('\n').trim(),
+        text,
+        replies,
       });
     } else {
       fail(i, 'text outside a comment');
@@ -62,6 +86,8 @@ export function parseCommentFile(source) {
   }
   return docs;
 }
+
+const escapeBody = (text) => text.split('\n').map((line) => line.replace(ESCAPED_RE, '\\$1'));
 
 const isField = (value) => typeof value === 'string' && value !== '' && !/[\x00-\x1f\x7f\u2028\u2029]/.test(value);
 
@@ -79,7 +105,15 @@ export function formatCommentFile(docs) {
       if (!fields.every(isField)) throw new CommentFileError('a comment field holds a control character');
       out.push('', `### ${fields.join(' · ')}`);
       if (c.quote) out.push(...c.quote.split('\n').map((line) => `> ${line}`));
-      out.push('', ...c.text.split('\n').map((line) => line.replace(/^(\\*#)/, '\\$1')));
+      out.push('', ...escapeBody(c.text));
+      for (const reply of c.replies ?? []) {
+        if (![reply.author, reply.time, reply.version].every(isField) || /[·*]/.test(reply.author)) {
+          throw new CommentFileError('a reply field holds a control character');
+        }
+        // The first line shares the reply's opening, so nothing in it can read as a line of its own.
+        const [first, ...rest] = reply.text.split('\n');
+        out.push('', `**${reply.author} · ${reply.time} · v${reply.version}:**${first ? ` ${first}` : ''}`, ...escapeBody(rest.join('\n')));
+      }
     }
   }
   return `${out.join('\n')}\n`;

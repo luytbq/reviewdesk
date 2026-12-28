@@ -66,11 +66,15 @@ Status: Accepted
 
 The routes that add and resolve comments carry every lock a write does. The core stamps the author and the handler from the channel the request came through (the page, which plugin, Claude's tool), never from what the caller claims. A plugin cannot pass itself off as the user.
 
+Built so far: the routes take no author field and write user; api.comments.resolve writes the plugin's manifest name, so Claude's tool, which reaches the core through the Claude plugin, writes claude. Resolve from a plugin is refused under --read-only and for a path no file type plugin opens, the same rules the routes follow. The writer refuses an author holding a middle dot or an asterisk, which would forge a reply line.
+
 ### Planted comments are never handed to an agent as the user's words
 
 Status: Accepted
 
 A cloned repo can already contain .reviewdesk/comments.md. Whatever hands comments to an agent (the Claude plugin, say) snapshots the set of comment ids when it starts and passes on only comments created after that.
+
+Built so far: the Claude plugin takes the ids in the file at its first start as planted, and records every id that appears after that as its own in its ledger, which lives beside the status file in the dock's session folder rather than in the served root, so a clone cannot plant a ledger either. Only its own comments are ever due, and the reviewdesk_resolve_comment tool is refused for a comment it did not send.
 
 Why: a comment that reaches Claude is read as the user speaking, and Claude can run shell commands.
 
@@ -87,6 +91,8 @@ Why: a line break in a path would open a forged comment in the file.
 Status: Accepted
 
 Whatever puts a comment into a prompt forces it onto one line or marks it clearly as a quotation, never splices it in bare.
+
+Built so far: the dock's prompt puts each quote in double quotes on one line and indents every line of a body and its replies under the comment's id, with control characters replaced.
 
 ## Plugins
 

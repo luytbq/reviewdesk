@@ -510,3 +510,34 @@ test('deactivate runs on close, then every subscription is disposed', async () =
   assert.equal(globalThis.__mdvDemoDeactivated, true);
   assert.equal(globalThis.__mdvDemoApi.subscriptions.length, 0);
 });
+
+test('a plugin reads and resolves comments only through the capabilities it declares, stamped with its own name', async (t) => {
+  const root = await resolveRoot(await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cap-root-')));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cap-plugin-'));
+  t.after(() => Promise.all([root, dir].map((d) => fs.rm(d, { recursive: true, force: true }))));
+  await fs.writeFile(path.join(root, 'a.md'), '# A\n');
+  await fs.writeFile(
+    path.join(dir, 'server.js'),
+    'export let api; export function activate(a) { api = a; }',
+  );
+  const load = async (capabilities) => {
+    await fs.writeFile(path.join(dir, 'reviewdesk-plugin.json'), JSON.stringify({ name: 'cap', version: '1.0.0', apiVersion: 1, server: './server.js', capabilities }));
+    const host = await loadPlugins([{ dir }], { root, appVersion: APP_VERSION, checkPermissions: false, stderr: () => {} });
+    t.after(() => host.deactivate());
+    return { host, api: host.plugins[0].module.api };
+  };
+
+  assert.equal((await load([])).api.comments, undefined);
+  const reader = (await load(['comments.read'])).api;
+  assert.equal(typeof reader.comments.list, 'function');
+  assert.equal(reader.comments.resolve, undefined);
+
+  const { host, api } = await load(['comments.read', 'comments.resolve']);
+  const made = await host.comments.add('a.md', { line: 1, quote: 'A', text: 'why?', content: '# A\n', author: 'user' });
+  let changes = 0;
+  api.comments.onDidChange(() => changes++);
+  const handled = await api.comments.resolve(made.id, { outcome: 'fixed', note: 'done', handler: 'user' });
+  assert.equal(handled.replies[0].author, 'cap');
+  assert.equal(changes, 1);
+  assert.equal((await api.comments.list())[0].comments[0].status, 'fixed');
+});

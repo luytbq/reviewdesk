@@ -59,6 +59,8 @@ Plugins read and write documents, comments and review state only through the cor
 
 Why: one point of control for every plugin, so the core sets locks, checks paths and stamps authors in one place.
 
+Built so far: two capabilities, comments.read (api.comments.list and api.comments.onDidChange) and comments.resolve (api.comments.resolve, stamped with the plugin's name). The manifest lists them under capabilities; an unknown name is skipped with a warning, and api.comments holds only the functions the declared ones give.
+
 Security: whether a capability is a barrier or only a contract depends on the plugin's trust level; see security.md, Plugins.
 
 ## File type plugins shipped in the package are enabled by default

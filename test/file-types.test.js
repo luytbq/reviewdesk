@@ -44,10 +44,9 @@ test('the shipped plugins open markdown and csv without any flag', async (t) => 
 
   const csv = await json('/api/file?path=d.csv');
   assert.match(csv.html, /<td>needle<\/td>/);
-  assert.deepEqual([csv.title, csv.editable, csv.inlineComments], ['d.csv', true, false]);
+  assert.deepEqual([csv.title, csv.editable], ['d.csv', true]);
 
-  const { html, inlineComments } = await json('/api/file?path=a.md');
-  assert.equal(inlineComments, true);
+  const { html } = await json('/api/file?path=a.md');
   assert.match(html, /data-md-link="d\.csv"/);
   assert.match(html, /href="\/files\/t\.txt"/);
 
@@ -72,10 +71,10 @@ test('a file type that is not editable refuses a save', async (t) => {
   assert.equal((await put('d.csv', { source: 'b\n', version, eol })).status, 403);
 });
 
-test('only a type with inline comments has them counted', async (t) => {
-  const { json } = await start(t, { 'a.md': `${COMMENT}\n`, 'd.csv': `${COMMENT}\n` });
-  const { children } = await json('/api/tree');
-  assert.deepEqual(children.map((c) => c.comments), [1, undefined]);
+test('a comment line markdown-explorer left inside a document is not read as a comment', async (t) => {
+  const { json } = await start(t, { 'a.md': `# A\n\n${COMMENT}\n` });
+  assert.equal((await json('/api/tree')).children[0].comments, undefined);
+  assert.deepEqual((await json('/api/file?path=a.md')).comments, []);
 });
 
 test('the registry matches extensions in any case, names exactly, and the last claim wins', () => {

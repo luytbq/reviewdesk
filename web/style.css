@@ -1220,6 +1220,77 @@ body > #composer .composer-quote {
   white-space: pre-wrap;
 }
 
+/* A handled comment waits for the reader's Accept or Reopen; its edge says so. */
+.rd-comment[data-status] {
+  border-left-color: var(--accent);
+}
+
+.rd-comment-state {
+  margin-bottom: 4px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.rd-comment-flag {
+  margin-bottom: 4px;
+  color: var(--comment);
+}
+
+.rd-comment-reply {
+  margin-top: 6px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.rd-comment-who {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.rd-comment-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.rd-comment-actions button {
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.rd-comment-actions button:hover {
+  border-color: var(--accent);
+}
+
+.rd-comment-change {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  overflow-x: auto;
+  border-radius: 4px;
+  background: var(--bg);
+  font-size: 12px;
+  white-space: pre;
+}
+
+.rd-comment-change .del {
+  color: var(--hl-number);
+}
+
+.rd-comment-change .ins {
+  color: var(--hl-string);
+}
+
+.rd-comment-change .same {
+  color: var(--fg-muted);
+}
+
 /* Scoped body > for the same reason the ctx-menu is: "# Composer" is a heading. */
 body > #composer {
   position: fixed;

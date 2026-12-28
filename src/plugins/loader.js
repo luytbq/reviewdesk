@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { CommentStore } from '../comments/store.js';
 import { FileTypeRegistry, MAX_DOCUMENT_BYTES } from '../documents/registry.js';
 import { isContained, safeResolve } from '../workspace/paths.js';
 
@@ -41,10 +42,12 @@ const ROUTE_RE = /^[a-z0-9-]{1,32}$/;
 const EVENT_TYPE_RE = /^[a-z][a-z0-9.-]{0,63}$/;
 const MODULE_EXT = new Set(['.js', '.mjs']);
 const KNOWN_KEYS = new Set([
-  'name', 'displayName', 'version', 'apiVersion', 'reviewdesk', 'server', 'client', 'exposure', 'experimental', 'options', 'contributes',
+  'name', 'displayName', 'version', 'apiVersion', 'reviewdesk', 'server', 'client', 'exposure', 'experimental', 'options', 'contributes', 'capabilities',
 ]);
 export const OPTION_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const KNOWN_CONTRIBUTES = new Set(['views', 'commands', 'fileTypes']);
+/** What a server half may do beyond its own routes; api holds only what the manifest asks for. */
+const CAPABILITIES = new Set(['comments.read', 'comments.resolve']);
 const EXTENSION_RE = /^(\.[a-z0-9_-]+)+$/;
 
 /** The plugins that come with the package. */
@@ -150,6 +153,13 @@ export function validateManifest(raw, { appVersion, warn = () => {} }) {
     fail('displayName must be a non-empty string');
   }
 
+  const capabilities = [];
+  if (raw.capabilities !== undefined && !Array.isArray(raw.capabilities)) fail('capabilities must be a list');
+  for (const capability of raw.capabilities ?? []) {
+    if (CAPABILITIES.has(capability)) capabilities.push(capability);
+    else warn(`unknown capability ${JSON.stringify(capability)} ignored`);
+  }
+
   const options = [];
   if (raw.options !== undefined && !isPlainObject(raw.options)) fail('options must be an object of option names');
   for (const [key, spec] of Object.entries(raw.options ?? {})) {
@@ -217,7 +227,6 @@ export function validateManifest(raw, { appVersion, warn = () => {} }) {
       extensions,
       names,
       editable: type.editable === true,
-      inlineComments: type.inlineComments === true,
       maxBytes,
     });
   }
@@ -233,6 +242,7 @@ export function validateManifest(raw, { appVersion, warn = () => {} }) {
     exposure,
     experimental,
     options,
+    capabilities,
     contributes: { views, commands, fileTypes },
   };
 }
@@ -382,6 +392,8 @@ export class PluginHost {
   /** Plugins that were not required and failed to load: { name, error }. */
   skipped = [];
   fileTypes = new FileTypeRegistry();
+  /** The served directory's comment store, shared with the server so every write goes through one queue. */
+  comments = null;
   hub = new EventHub();
   /** The plugin flags of this run, so the offline screen can print the whole command. */
   args = [];
@@ -542,6 +554,7 @@ export async function loadPlugins(specs, {
   activateMs = ACTIVATE_MS,
 }) {
   const pluginHost = new PluginHost();
+  pluginHost.comments = new CommentStore(root);
   const loopback = LOOPBACK.has(host) && allowHosts.length === 0;
   const hasPassword = password !== null && password !== undefined;
   const shippedNames = new Set((await listShipped()).map((s) => s.name));
@@ -567,6 +580,37 @@ export async function loadPlugins(specs, {
     if (!known.has(optName)) throw new PluginLoadError(optName, '--plugin-opt names a plugin that was not loaded');
   }
   return pluginHost;
+
+  /**
+   * The comment store as a plugin sees it, cut to its capabilities. The
+   * handler of a resolve is the plugin's own name, whatever it passes.
+   */
+  function commentsApi(manifest, plugin) {
+    const store = pluginHost.comments;
+    const can = (capability) => manifest.capabilities.includes(capability);
+    return Object.freeze({
+      ...(can('comments.read') && {
+        list: () => store.all(),
+        onDidChange(listener) {
+          if (typeof listener !== 'function') throw new Error('onDidChange takes a function');
+          const stop = store.onChange(listener);
+          const sub = disposable(stop);
+          plugin.subscriptions.push(sub);
+          return sub;
+        },
+      }),
+      ...(can('comments.resolve') && {
+        async resolve(id, { outcome, note = '' } = {}) {
+          if (readOnly) throw new Error('reviewdesk is read-only');
+          const found = await store.find(id);
+          if (!found) throw new Error(`no comment ${id}`);
+          if (!pluginHost.fileTypes.match(found.path)) throw new Error(`no document opens ${found.path}`);
+          const content = await fsp.readFile(await safeResolve(root, found.path));
+          return store.resolve(id, { outcome, note: String(note), handler: manifest.name, content });
+        },
+      }),
+    });
+  }
 
   /** Fills `plugin` as it goes, so a failure can dispose what activate set up. False: left out for a missing option. */
   async function loadOne({ dir, shipped = false, options: own = {}, required, packaged = false }, plugin) {
@@ -674,6 +718,7 @@ export async function loadPlugins(specs, {
         },
         claims: (rel) => pluginHost.fileTypes.match(rel) !== null,
       }),
+      ...(manifest.capabilities.some((c) => c.startsWith('comments.')) && { comments: commentsApi(manifest, plugin) }),
       log: Object.freeze(plugin.log),
     });
 

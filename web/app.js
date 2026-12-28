@@ -1,12 +1,4 @@
-import {
-  ELLIPSIS,
-  followBlock,
-  formatComment,
-  insertComment,
-  parseComment,
-  replaceComment,
-  shortenQuote,
-} from './comments.js';
+import { ELLIPSIS, shortenQuote } from './comments.js';
 import { createPluginPage } from './plugins.js';
 
 const explorerEl = document.getElementById('explorer');
@@ -59,6 +51,7 @@ const state = {
   searchResults: null, // the last /api/search payload, so the 10s poll can re-render it
   events: null,
   eventsBroken: false,
+  eventsPath: null, // the file the open stream reports on
   suppressSpy: false,
 
   treeEditing: false, // an inline input is open in the tree; renders are deferred
@@ -70,7 +63,6 @@ const state = {
   readOnly: false,
   fileTypes: [{ extensions: ['.md'], names: [] }], // what the plugins open, once /api/config has answered
   editable: true, // whether the open document's file type can be edited
-  inlineComments: true, // whether its comments are lines inside the file; other types keep them in the comment store
   appTitle: 'reviewdesk', // --title, once /api/config has answered
   docTitle: null,
   source: null, // the buffer as last read or written, so dirty is a comparison
@@ -80,8 +72,6 @@ const state = {
   viewStale: false, // the rendered document behind the editor is out of date
 
   viewVersion: null, // content hash of the document as rendered
-  commentWrite: null, // path of a comment being written; its change event is ours
-  commentMissed: false, // a change arrived during that write and was not shown
   pluginArgs: [], // the plugin flags of this run, for the command the offline screen prints
 };
 
@@ -120,7 +110,7 @@ const pluginPage = createPluginPage({
       if (!selected) return null;
       const start = sourceLinesOf(selected.range.startContainer);
       const end = sourceLinesOf(selected.last);
-      return { text: selected.text, startLine: start?.line ?? null, endLine: end?.note ?? end?.line ?? null };
+      return { text: selected.text, startLine: start?.line ?? null, endLine: end?.end ?? end?.line ?? null };
     },
     async open(rel, { anchor = null } = {}) {
       if (typeof rel !== 'string' || !mayDiscard()) return false;
@@ -2468,14 +2458,12 @@ async function loadFile(
   state.viewVersion = data.version;
   state.docTitle = data.title;
   state.editable = data.editable;
-  state.inlineComments = data.inlineComments;
   applyTitle();
   refreshModebar();
 
   docEl.innerHTML = data.html; // 1. content in
   decorateCodeBlocks(); // 2. before mermaid, while the diagram source still exists
-  if (data.inlineComments) renderComments(); // also before anything measures: a card has a height
-  else renderStoredComments(data.comments);
+  renderStoredComments(data.comments); // before anything measures: a card has a height
   state.headings = data.headings; // each carries its source line, for the jump into edit
   renderOutline(data.headings);
   markActiveFile(rel);
@@ -2485,8 +2473,7 @@ async function loadFile(
   if (data.hasMermaid) await renderMermaid(); // 4. heights settle
   if (token !== loadToken) return;
 
-  if (data.inlineComments) highlightComments(); // paints ranges, moves nothing
-  else highlightStoredComments();
+  highlightStoredComments(); // paints ranges, moves nothing
   if (data.commentsError) showBanner(data.commentsError, [{ label: 'Dismiss', run: hideBanner }]);
 
   // 5. only now, scroll
@@ -2497,7 +2484,9 @@ async function loadFile(
   state.activeId = null; // 6. and recompute the outline highlight
   updateSpy();
 
-  connectEvents(rel);
+  // A reload of the same file keeps its stream: one opened again would miss an
+  // event sent while it was down, such as a comment handled through a plugin.
+  if (state.eventsPath !== rel || !state.events || state.events.readyState === EventSource.CLOSED) connectEvents(rel);
 }
 
 /** Live reload: keep the reader where they were reading, not where they had scrolled. */
@@ -3005,10 +2994,10 @@ const TEXT_BLOCK = 'p, li, td, th, h1, h2, h3, h4, h5, h6, dt, dd, summary, figc
 /**
  * The selection widened word by word until it occurs once in its block, or null
  * when it already does. A word like "CAS" said four times in one table is a quote
- * that points nowhere: highlightComments refuses to guess, and neither can whoever
- * reads the comment in the source. The block is the outermost one, because every
- * comment on a table lands after the whole table. Widening stays inside the cell
- * or paragraph, where neighbouring text nodes really are neighbouring words.
+ * that points nowhere for whoever reads the comment file without the page. The
+ * block is the outermost one, so a quote is unique across a whole table.
+ * Widening stays inside the cell or paragraph, where neighbouring text nodes
+ * really are neighbouring words.
  */
 function uniqueQuote(range, root) {
   const unit = docEl.contains(root) ? root.closest(TEXT_BLOCK) : null;
@@ -3073,8 +3062,7 @@ function sourceLinesOf(node) {
   if (marker) return JSON.parse(marker.data.slice('rd-lines '.length));
   if (!block) return null;
 
-  const { line, lineEnd, lineNote = lineEnd, lineIndent = '' } = block.dataset;
-  return { line: Number(line), note: Number(lineNote), indent: lineIndent };
+  return { line: Number(block.dataset.line), end: Number(block.dataset.lineEnd) };
 }
 
 // The menu ---
@@ -3096,10 +3084,18 @@ let pressed = null;
 const cardAt = ({ target, clientX, clientY }) =>
   target.closest('.rd-comment') ?? marked.find(({ range }) => rangeHolds(range, clientX, clientY))?.card;
 
-const cardItems = (card) => [
-  { label: 'Edit comment', run: () => editComment(card) },
-  { label: 'Delete comment', run: () => deleteComment(card) },
-];
+const cardItems = (card) =>
+  cardSource.get(card).comment.status
+    ? [
+        { label: 'Accept', run: () => acceptComment(card) },
+        { label: 'Reopen', run: () => reopenComment(card) },
+        { label: 'Show change', run: () => toggleChange(card) },
+        { label: 'Delete comment', run: () => deleteComment(card) },
+      ]
+    : [
+        { label: 'Edit comment', run: () => editComment(card) },
+        { label: 'Delete comment', run: () => deleteComment(card) },
+      ];
 
 docEl.addEventListener('pointerdown', () => (pressed = readSelection()), true);
 
@@ -3262,94 +3258,49 @@ function startComment(selected) {
   closeComposer();
 
   const rel = state.path;
-  const rect = endRect(selected.range);
   const viewVersion = state.viewVersion;
-
-  if (!state.inlineComments) {
-    const line = sourceLinesOf(selected.range.startContainer)?.line ?? place.line;
-    return openComposer(
-      {
-        rel,
-        quote: selected.quote,
-        initial: '',
-        send: (text) => ['POST', 'api/comments', { path: rel, line: line + 1, quote: selected.quote, version: viewVersion, text }],
-      },
-      rect,
-    );
-  }
-
-  // The source as rendered, kept so the block can be found again if somebody
-  // else writes the file while this is being typed. Not awaited here: iOS only
-  // raises the keyboard for a focus() made inside the tap itself.
-  const before = fetchRaw(rel);
-  before.catch(() => {}); // reported by the save that needs it
-
+  const line = sourceLinesOf(selected.range.startContainer)?.line ?? place.line;
   openComposer(
     {
       rel,
       quote: selected.quote,
       initial: '',
-      async write(source, text) {
-        const { source: rendered, version } = await before;
-        if (version !== viewVersion) return null; // the page was already behind the file
-        const at = followBlock(rendered, source, place);
-        if (at === null) return null;
-        return insertComment(source, at, place.indent, formatComment({ quote: selected.quote, text }));
-      },
+      send: (text) => ['POST', 'api/comments', { path: rel, line: line + 1, quote: selected.quote, version: viewVersion, text }],
     },
-    rect,
+    endRect(selected.range),
   );
 }
 
+let commentSends = 0; // in flight from this page, which reloads the document itself when each answers
+
 /**
- * Read, change, save against the version just read.
- *
- * @param {(source: string) => string|null|Promise<string|null>} change  null when its place is gone
- * @returns {Promise<string|null>} what went wrong, or null
+ * Somebody else changed the comment file: Claude handling a comment through
+ * its plugin, most often. The page's own changes answer for themselves, and
+ * their event lands while they are still in flight.
  */
-async function writeComment(rel, change) {
-  const missing = 'That passage has changed on disk since. Copy your comment, close this, and select it again.';
-  const signedOut = 'Your session has ended. Sign in again in another tab, then retry.';
-
-  state.commentWrite = rel;
-  state.commentMissed = false;
-  let error = null;
-  try {
-    const raw = await fetchRaw(rel);
-    const source = await change(raw.source);
-    if (source === null) {
-      error = missing;
-    } else {
-      const res = await fetch(api(`api/file?path=${encodeURIComponent(rel)}`), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source, version: raw.version, eol: raw.eol }),
-      });
-      if (res.status === 409) error = 'This file changed on disk just now. Try again.';
-      else if (res.status === 401) error = signedOut;
-      else if (!res.ok) error = `Could not save (${res.status}).`;
-      // Claimed before the reload below has fetched it, because the watcher can
-      // report this write while that fetch is still out.
-      else if (rel === state.path) state.viewVersion = (await res.json()).version;
-    }
-  } catch (err) {
-    if (err.message === '401') error = signedOut;
-    else error = /^\d+$/.test(err.message) ? `Could not read ${rel} (${err.message}).` : 'Lost the server.';
+function onCommentsChanged() {
+  if (commentSends > 0) return;
+  loadTree();
+  if (state.path !== null && state.mode === 'view' && draft === null) {
+    loadFile(state.path, { push: false, restoreTop: contentEl.scrollTop });
   }
-  state.commentWrite = null;
-  if (error === null) loadTree(); // the explorer marks files that hold comments
-
-  if (rel === state.path && state.mode === 'view') {
-    // To the pixel, not to the heading: the reader is in the middle of a page and
-    // the only thing that changed is a card beside the passage they picked.
-    if (error === null) await loadFile(rel, { push: false, restoreTop: contentEl.scrollTop });
-    else if (state.commentMissed) await reloadCurrent();
-  }
-  return error;
 }
 
-/** A change to the comment store. Resolves to what went wrong, or null. */
-async function sendComment(rel, [method, url, body]) {
+/**
+ * A change to the comment store. Resolves to what went wrong, or null. The
+ * page counts as busy until its own reload is done, so the comment file's
+ * change event, which can land before or after the answer, starts no other.
+ */
+async function sendComment(rel, request) {
+  commentSends++;
+  try {
+    return await sendCommentNow(rel, request);
+  } finally {
+    commentSends--;
+  }
+}
+
+async function sendCommentNow(rel, [method, url, body]) {
   let res;
   try {
     res = await fetch(api(url), { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -3358,7 +3309,7 @@ async function sendComment(rel, [method, url, body]) {
   }
   if (res.status === 401) return 'Your session has ended. Sign in again in another tab, then retry.';
   if (res.status === 409) {
-    const { message } = await res.json();
+    const { message } = await res.json().catch(() => ({}));
     return message ?? 'This file changed on disk since. Copy your comment, close this, and select the passage again.';
   }
   // Deleting a comment that is already gone is what was asked for.
@@ -3375,13 +3326,11 @@ composerEl.addEventListener('submit', async (event) => {
   const current = draft;
   const text = composerText.value.trim();
   if (!current || composerSave.disabled) return;
-  if (text === '') return composerText.focus();
+  if (text === '' && !current.optional) return composerText.focus();
 
   composerSave.disabled = true;
   composerError.hidden = true;
-  const error = current.send
-    ? await sendComment(current.rel, current.send(text))
-    : await writeComment(current.rel, (source) => current.write(source, text));
+  const error = await sendComment(current.rel, current.send(text));
   if (draft !== current) return;
   if (error) showComposerError(error);
   else closeComposer();
@@ -3404,50 +3353,18 @@ composerEl.addEventListener('keydown', (event) => {
 
 // The cards ---
 
-/** Card --> { raw, line }, which is what finds its comment in the source again. */
+/** Card --> the stored comment it shows, and whether its passage was found. */
 const cardSource = new WeakMap();
-
-/**
- * A comment renders to nothing, so each of ours is given a card where it stands.
- * Read off the rendered DOM rather than the source: one quoted inside a code block
- * is text there, not a comment, and needs no rule to be left alone.
- */
-function renderComments() {
-  const found = [];
-  const cards = [];
-  const walker = document.createTreeWalker(docEl, NodeFilter.SHOW_COMMENT);
-  while (walker.nextNode()) {
-    const comment = parseComment(walker.currentNode.data);
-    if (comment) found.push([walker.currentNode, comment]);
-  }
-
-  for (const [node, { quote, text }] of found) {
-    const card = document.createElement('aside');
-    card.className = 'rd-comment';
-    card.setAttribute('aria-label', 'Review comment');
-    cardSource.set(card, { raw: `<!--${node.data}-->`, line: sourceLinesOf(node)?.line ?? 0, quote, text });
-
-    const body = document.createElement('div');
-    body.className = 'rd-comment-text';
-    body.textContent = text;
-    card.append(body);
-
-    if (!state.readOnly) card.title = 'Right-click to edit or delete';
-    node.replaceWith(card);
-    cards.push(card);
-  }
-  renderCommentList(cards);
-}
 
 let storedMarks = []; // what marked becomes for a document whose comments are in the store
 
 /**
- * Cards for comments kept outside the document. Each goes under the block its
- * quote is found in. When the quote occurs more than once, the occurrence nearest
- * the line it was made on wins. One whose quote is gone goes to the top, labelled.
+ * A card for each comment in the comment file, under the block its quote is
+ * found in. When the quote occurs more than once, the occurrence nearest the
+ * line it was made on wins. One whose quote is gone goes to the top, labelled.
  *
- * Matching ignores whitespace, as in highlightComments. Text is kept per node, not
- * per character, because a table can hold megabytes of it.
+ * Matching ignores whitespace, since a quote is collapsed to one line. Text is
+ * kept per node, not per character, because a table can hold megabytes of it.
  */
 function renderStoredComments(comments) {
   storedMarks = [];
@@ -3530,15 +3447,7 @@ function renderStoredComments(comments) {
   const cards = [];
   const lost = [];
   for (const { comment, range } of located) {
-    const card = document.createElement('aside');
-    card.className = 'rd-comment';
-    card.setAttribute('aria-label', 'Review comment');
-    cardSource.set(card, { id: comment.id, quote: comment.quote, text: comment.text, lost: range === null });
-    if (!state.readOnly) card.title = 'Right-click to edit or delete';
-    const body = document.createElement('div');
-    body.className = 'rd-comment-text';
-    body.textContent = comment.text;
-    card.append(body);
+    const card = commentCard(comment, range === null);
     cards.push(card);
 
     if (range === null) {
@@ -3569,10 +3478,59 @@ function renderStoredComments(comments) {
 }
 
 const LOST_LABEL = 'This passage changed';
+const STATUS_LABEL = { fixed: 'Fixed', answered: 'Answered', declined: 'Declined' };
 
-function highlightStoredComments() {
-  marked = globalThis.CSS?.highlights ? storedMarks : [];
-  if (globalThis.CSS?.highlights) CSS.highlights.set('rd-comment', new Highlight(...marked.map(({ range }) => range)));
+/**
+ * One comment as a card: what the user wrote, then each reply in order. A
+ * handled comment says how and by whom, flags a fix whose passage reads the
+ * same, and offers Accept and Reopen; those are the user's, so they are
+ * buttons on the page and nowhere else.
+ */
+function commentCard(comment, lost) {
+  const card = document.createElement('aside');
+  card.className = 'rd-comment';
+  card.setAttribute('aria-label', 'Review comment');
+  cardSource.set(card, { comment, lost });
+  const add = (className, text) => {
+    const el = document.createElement('div');
+    el.className = className;
+    el.textContent = text;
+    card.append(el);
+    return el;
+  };
+
+  if (comment.status) {
+    card.dataset.status = comment.status;
+    const by = comment.replies.at(-1)?.author;
+    add('rd-comment-state', `${STATUS_LABEL[comment.status]}${by ? ` by ${by}` : ''}`);
+    if (comment.unchanged) add('rd-comment-flag', 'Marked fixed, but the passage reads the same');
+  }
+  add('rd-comment-text', comment.text);
+  for (const reply of comment.replies) {
+    const el = add('rd-comment-reply', '');
+    const who = document.createElement('span');
+    who.className = 'rd-comment-who';
+    who.textContent = `${reply.author} · ${reply.time}`;
+    el.append(who, document.createTextNode(reply.text ? ` ${reply.text}` : ''));
+  }
+
+  if (state.readOnly) return card;
+  if (!comment.status) {
+    card.title = 'Right-click to edit or delete';
+    return card;
+  }
+  const actions = add('rd-comment-actions', '');
+  for (const [label, run] of [['Accept', acceptComment], ['Reopen', reopenComment], ['Show change', toggleChange]]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.addEventListener('click', (event) => {
+      event.stopPropagation(); // a tap on a card opens its menu
+      run(card);
+    });
+    actions.append(button);
+  }
+  return card;
 }
 
 let marked = []; // { card, range } for each passage on the page that is marked
@@ -3580,57 +3538,10 @@ let marked = []; // { card, range } for each passage on the page that is marked
 /**
  * Mark the passages the cards quote. The Custom Highlight API paints a range
  * without touching the DOM; a browser without it shows the card and no mark.
- *
- * Matching ignores whitespace, because a quote was collapsed to one line. A quote
- * that occurs twice in its block is left unmarked rather than marked in the wrong
- * place.
  */
-function highlightComments() {
-  marked = [];
-  if (!globalThis.CSS?.highlights) return;
-  CSS.highlights.delete('rd-comment');
-  const cards = docEl.querySelectorAll('.rd-comment');
-  if (cards.length === 0) return;
-
-  let prose = '';
-  const at = []; // for each character of prose, the text node and offset it came from
-  const before = new Map(); // card --> how much prose precedes it
-  walkProse(docEl, {
-    onCard: (card) => before.set(card, prose.length),
-    onText(node) {
-      for (let i = 0; i < node.length; i++) {
-        if (/\s/.test(node.data[i])) continue;
-        prose += node.data[i];
-        at.push([node, i]);
-      }
-    },
-  });
-
-  const squash = (s) => s.replace(/\s+/g, '');
-  for (const card of cards) {
-    const { quote } = cardSource.get(card);
-    if (!quote) continue;
-    const parts = quote.split(ELLIPSIS);
-    const head = squash(parts[0]);
-    const tail = squash(parts.at(-1));
-
-    const tailAt = prose.lastIndexOf(tail, before.get(card) - tail.length);
-    const headAt = parts.length === 1 ? tailAt : prose.lastIndexOf(head, tailAt);
-    if (tail === '' || tailAt === -1 || headAt === -1) continue;
-
-    let block = card.previousElementSibling;
-    while (block?.matches('.rd-comment')) block = block.previousElementSibling;
-    let blockText = '';
-    walkProse(block ?? card.parentElement, { onText: (node) => (blockText += squash(node.data)) });
-    if (blockText.split(head).length > 2) continue;
-
-    const range = new Range();
-    range.setStart(...at[headAt]);
-    const [endNode, endOffset] = at[tailAt + tail.length - 1];
-    range.setEnd(endNode, endOffset + 1);
-    marked.push({ card, range });
-  }
-  CSS.highlights.set('rd-comment', new Highlight(...marked.map(({ range }) => range)));
+function highlightStoredComments() {
+  marked = globalThis.CSS?.highlights ? storedMarks : [];
+  if (globalThis.CSS?.highlights) CSS.highlights.set('rd-comment', new Highlight(...marked.map(({ range }) => range)));
 }
 
 // The list in the right pane ---
@@ -3665,8 +3576,9 @@ function renderCommentList(cards) {
       const item = document.createElement('button');
       item.type = 'button';
       const text = document.createElement('span'); // a button will not clamp its own lines
-      const { text: said, lost } = cardSource.get(card);
-      text.textContent = lost ? `${LOST_LABEL}: ${said}` : said;
+      const { comment, lost } = cardSource.get(card);
+      const status = comment.status ? `${STATUS_LABEL[comment.status]}: ` : '';
+      text.textContent = `${status}${lost ? `${LOST_LABEL}: ` : ''}${comment.text}`;
       item.append(text);
       item.addEventListener('click', () => {
         closeDrawer(); // on a phone the list is over the comment it is jumping to
@@ -3700,36 +3612,61 @@ function jumpToComment(card) {
 
 function editComment(card) {
   if (!mayDropDraft()) return;
-  const { id, raw, line, quote, text } = cardSource.get(card);
+  const { id, quote, text } = cardSource.get(card).comment;
   openComposer(
-    {
-      rel: state.path,
-      quote,
-      initial: text,
-      send: id ? (edited) => ['PUT', `api/comments/${id}`, { text: edited }] : null,
-      write: (source, edited) => replaceComment(source, raw, line, formatComment({ quote, text: edited })),
-    },
+    { rel: state.path, quote, initial: text, send: (edited) => ['PUT', `api/comments/${id}`, { text: edited }] },
     card.getBoundingClientRect(),
   );
 }
 
 async function deleteComment(card) {
   if (!confirm('Delete this comment?')) return;
-  const { id, raw, line } = cardSource.get(card);
-  const rel = state.path;
-  if (id) {
-    const failed = await sendComment(rel, ['DELETE', `api/comments/${id}`]);
-    if (failed) showBanner(failed, [{ label: 'Dismiss', run: hideBanner }]);
-    return;
+  const failed = await sendComment(state.path, ['DELETE', `api/comments/${cardSource.get(card).comment.id}`]);
+  if (failed) showBanner(failed, [{ label: 'Dismiss', run: hideBanner }]);
+}
+
+/** Closed: the outcome is good, and the comment leaves the comment file. */
+async function acceptComment(card) {
+  const failed = await sendComment(state.path, ['POST', `api/comments/${cardSource.get(card).comment.id}/accept`, {}]);
+  if (failed) showBanner(failed, [{ label: 'Dismiss', run: hideBanner }]);
+}
+
+/** Open again, with the reason, which may be left empty, kept in its history. */
+function reopenComment(card) {
+  if (!mayDropDraft()) return;
+  const { id, quote } = cardSource.get(card).comment;
+  openComposer(
+    { rel: state.path, quote, initial: '', optional: true, send: (note) => ['POST', `api/comments/${id}/reopen`, { note }] },
+    card.getBoundingClientRect(),
+  );
+}
+
+/** The lines of the passage as commented on against what the reply left, under the card. */
+async function toggleChange(card) {
+  const shown = card.querySelector('.rd-comment-change');
+  if (shown) return shown.remove();
+  let change;
+  try {
+    const res = await fetch(api(`api/comments/${cardSource.get(card).comment.id}/change`));
+    if (!res.ok) throw new Error(String(res.status));
+    change = await res.json();
+  } catch {
+    return showBanner('Could not load the change.', [{ label: 'Dismiss', run: hideBanner }]);
   }
-  let gone = false;
-  const error = await writeComment(rel, (source) => {
-    const next = replaceComment(source, raw, line, null);
-    gone = next === null;
-    return next;
-  });
-  if (gone) return reloadCurrent(); // somebody else resolved it first
-  if (error) showBanner(error, [{ label: 'Dismiss', run: hideBanner }]);
+  const view = document.createElement('pre');
+  view.className = 'rd-comment-change';
+  if (!change.available) view.textContent = 'The versions this comment was made and handled on are no longer kept.';
+  else if (change.hunks.length === 0) view.textContent = 'No line near this passage changed.';
+  for (const [i, hunk] of (change.hunks ?? []).entries()) {
+    if (i > 0) view.append(document.createTextNode('…\n'));
+    for (const { kind, text } of hunk.lines) {
+      const line = document.createElement('span');
+      line.className = { '-': 'del', '+': 'ins', ' ': 'same' }[kind];
+      line.textContent = `${kind} ${text}\n`;
+      view.append(line);
+    }
+  }
+  card.append(view);
 }
 
 // Live reload -------------------------------------------------------------
@@ -3744,6 +3681,7 @@ function connectEvents(rel) {
   state.events?.close();
   const events = new EventSource(api(rel === null ? 'api/events' : `api/events?path=${encodeURIComponent(rel)}`));
   state.events = events;
+  state.eventsPath = rel;
 
   events.addEventListener('plugin', (event) => {
     if (state.events !== events) return;
@@ -3756,6 +3694,7 @@ function connectEvents(rel) {
 
   events.onmessage = (event) => {
     const message = JSON.parse(event.data);
+    if (message.type === 'comments-changed') return onCommentsChanged();
     if (message.path !== state.path) return;
 
     // A rename is a deletion as far as the watcher can tell, and our own rename
@@ -3769,12 +3708,6 @@ function connectEvents(rel) {
     // it, so an open editor handles its own changes.
     if (state.mode === 'edit') return onDiskChangeWhileEditing(message);
 
-    // A comment written from this page reloads the document itself, holding the
-    // scroll still, which the reload below would not.
-    if (message.type === 'file-changed' && state.commentWrite === message.path) {
-      state.commentMissed = true;
-      return;
-    }
     if (message.type === 'file-changed' && message.version === state.viewVersion) return;
 
     if (message.type === 'file-changed') {

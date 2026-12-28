@@ -18,12 +18,6 @@ export const IGNORED_DIRS = new Set([
 const MAX_DEPTH = 12;
 const MAX_FILES = 5000;
 const CACHE_MS = 1000;
-const MAX_COUNT_BYTES = 5 * 1024 * 1024; // same ceiling the server puts on reading a document
-const COUNT_CONCURRENCY = 32;
-
-const COMMENT_PREFIX = '[markdown-explorer-comment]';
-const COMMENT_LINE_RE = /^\s*<!--\s*\[markdown-explorer-comment\]/;
-const FENCE_RE = /^\s*(`{3,}|~{3,})/;
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const byName = (a, b) => collator.compare(a.name, b.name);
@@ -82,12 +76,9 @@ async function walk(root, absDir, relDir, depth, state) {
         dirs.push({ name: entry.name, path: rel, type: 'dir', children });
       }
     } else if (isFile) {
-      const type = state.fileTypes.match(entry.name);
-      if (!type) continue;
+      if (!state.fileTypes.match(entry.name)) continue;
       state.fileCount++;
-      const node = { name: entry.name, path: rel, type: 'file' };
-      files.push(node);
-      if (type.inlineComments) state.pending.push({ node, abs });
+      files.push({ name: entry.name, path: rel, type: 'file' });
     }
   }
 
@@ -97,71 +88,10 @@ async function walk(root, absDir, relDir, depth, state) {
 }
 
 /**
- * The review comments in a document, by the line format web/comments.js writes:
- * one alone on its line, the prefix right after the bracket. One inside a code
- * fence is an example, not a comment, which is also how the page itself sees it.
- */
-export function countComments(text) {
-  if (!text.includes(COMMENT_PREFIX)) return 0;
-  let fence = null;
-  let count = 0;
-  for (const line of text.split(/\r?\n/)) {
-    const mark = FENCE_RE.exec(line)?.[1];
-    if (mark) {
-      if (fence === null) fence = mark;
-      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = null;
-      continue;
-    }
-    if (fence === null && COMMENT_LINE_RE.test(line)) count++;
-  }
-  return count;
-}
-
-// abs path -> { mtimeMs, size, comments }. A file is read again only once its
-// stat says it changed, so the tree's poll costs a stat per document, not a read.
-let counts = new Map();
-
-async function countFile(abs, next) {
-  let stat;
-  try {
-    stat = await fs.stat(abs);
-  } catch {
-    return 0;
-  }
-  const known = counts.get(abs);
-  if (known && known.mtimeMs === stat.mtimeMs && known.size === stat.size) {
-    next.set(abs, known);
-    return known.comments;
-  }
-  let comments = 0;
-  if (stat.size <= MAX_COUNT_BYTES) {
-    try {
-      comments = countComments(await fs.readFile(abs, 'utf8'));
-    } catch {}
-  }
-  next.set(abs, { mtimeMs: stat.mtimeMs, size: stat.size, comments });
-  return comments;
-}
-
-async function annotateComments(pending) {
-  const next = new Map(); // built afresh so files that went away leave the cache with them
-  let i = 0;
-  const worker = async () => {
-    while (i < pending.length) {
-      const { node, abs } = pending[i++];
-      const comments = await countFile(abs, next);
-      if (comments > 0) node.comments = comments;
-    }
-  };
-  await Promise.all(Array.from({ length: COUNT_CONCURRENCY }, worker));
-  counts = next;
-}
-
-/**
  * The tree of files some plugin opens. Directories whose whole subtree holds
  * none are pruned, so the explorer never shows a branch that leads nowhere.
  *
- * @param {{ match(rel: string): { inlineComments: boolean } | null }} fileTypes
+ * @param {{ match(rel: string): object | null, isBlocked(name: string): boolean }} fileTypes
  */
 export async function buildTree(root, fileTypes, { maxDepth = MAX_DEPTH, maxFiles = MAX_FILES } = {}) {
   const state = {
@@ -171,10 +101,8 @@ export async function buildTree(root, fileTypes, { maxDepth = MAX_DEPTH, maxFile
     fileTypes,
     maxDepth,
     maxFiles,
-    pending: [],
   };
   const children = await walk(root, root, '', 0, state);
-  await annotateComments(state.pending);
   return {
     name: path.basename(root),
     path: '',
@@ -189,14 +117,14 @@ export async function buildTree(root, fileTypes, { maxDepth = MAX_DEPTH, maxFile
 function addCounts(node, counts) {
   for (const child of node.children) {
     if (child.type === 'dir') addCounts(child, counts);
-    else if (counts.get(child.path) > 0) child.comments = (child.comments ?? 0) + counts.get(child.path);
+    else if (counts.get(child.path) > 0) child.comments = counts.get(child.path);
   }
 }
 
 let cache = null;
 
 /**
- * storedCounts gives path to number of comments kept outside the documents.
+ * storedCounts gives path to number of comments in the comment file.
  *
  * Cached for a second, with an ETag so the client's 10s poll costs a 304.
  */

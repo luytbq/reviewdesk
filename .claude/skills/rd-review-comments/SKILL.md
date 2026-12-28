@@ -1,39 +1,43 @@
 ---
 name: rd-review-comments
-description: "markdown-explorer: touching review comments - the HTML-comment format, where a comment line may go, cards, the composer, or the Comments tab."
+description: "reviewdesk: touching review comments - the comment file, its store and routes, anchoring, handled/accepted/reopened comments, snapshots and Show change, cards, the composer, the Comments tab, or how the Claude plugin sends and resolves comments."
 user-invocable: false
 metadata:
   internal: true
 ---
 
-### Two places a comment can live
+### One place a comment lives
 
-A type whose manifest says inlineComments (markdown only) keeps comments inside the file; that is what most of this skill describes. Every other type goes through /api/comments into .reviewdesk/comments.md: src/shared/comment-file.js is the syntax, src/comments/store.js the only writer, renderStoredComments in app.js places the cards. /api/file carries the stored comments with the document, so no second request can land after the scroll has settled. A stored comment has an id on its card, which is what editComment and deleteComment branch on.
+Every comment, on every file type, is in .reviewdesk/comments.md (docs/adr/comments.md). src/shared/comment-file.js is the syntax, DOM-free and shared; src/comments/store.js is the only writer; the routes in server.js (handleComment) and api.comments in src/plugins/loader.js are the only ways in. When there are plugins, the loader and the server share one CommentStore, so every writer goes through one queue. Never create a second store over the same root: two queues would each pass the store's read-again check and still write over each other inside one tick.
 
-A stored comment is found again by its quote, nearest the line it was made on, and a whole table cell beats the same characters inside another cell. The search must not visit every occurrence: a value like 1 can sit in a table 100,000 times.
+markdown-explorer's inline comment line inside a document is plain text to reviewdesk: test/file-types.test.js pins that it is neither counted nor shown.
 
-### A review comment is one line of the source, and where that line goes is plugins/markdown/markdown.js's decision
+### Anchoring is the server's, every time it serves a document
 
-web/comments.js owns the text of a comment and is free of DOM so node:test can reach it; app.js owns the selection, the composer and the cards. There is no endpoint for it: a comment is a GET /api/raw, a splice, and the editor's own PUT, so the version lock, the eol round trip and the Origin lock all come for free.
+storedComments in server.js runs anchorLine (src/comments/anchor.js) for each comment and moves the line hint with store.relocate, which is quiet: the pages are being served that document at that moment, and an event would send each of them into a reload loop. Under --read-only nothing moves. The quote is rendered text, so the search squashes whitespace and the marks * _ ` ~, and a long quote shortened to "head … tail" is searched by its head. It must not visit every occurrence: a value like 1 can sit in a table 100,000 times, which test/comments.test.js times.
 
-The format answers to md-to-docx as well as to this app. md-to-docx drops an HTML comment only when it *starts a line* (mid-line, or behind a `>`, it is printed into the .docx), and reads one whose text starts with @ as a directive. So a comment is always alone on its line and always starts with the bracket. One line rather than several, because resolving one means deleting a line, and because a blank line inside a multi-line comment in a list item ends the item and leaks the rest as text.
+A new comment is anchored the same way, so a document saved by someone else after the page rendered it still takes the comment when the quote is there. Only a quote that is gone from a changed document is a 409, and the composer keeps the text.
 
-notePlaces in plugins/markdown/markdown.js works out, for every block, a line where the comment changes nothing: after the outermost table or blockquote, inside the list item it belongs to (hence the indent; at column 0 it would end the list), above the items nested under it, and before a fence that never closes. clearOfStyle in comments.js then moves it out of an md-to-docx @style paragraph, which would otherwise swallow it as text. To check a change to either, insert a comment at every place of a pile of real documents and compare md-to-docx's parseMarkdown output, and the html with comments stripped, before and after: both must be identical.
+### Handled, accepted, reopened
 
-Raw html blocks have no element to carry data-line, and cannot be wrapped because `<details>` opens in one block and closes in another. Their lines travel in an `<!--rd-lines {...}-->` comment node just ahead of them.
+resolve writes the outcome and the handler's reply, accept removes the comment, reopen clears the status and adds a reply by user ("Reopened" when no reason). A snapshot of the document is written on add and on resolve, named by the full sha256, and looked up by the 8-character version on the comment or reply; one no comment names is deleted after the change that dropped it. GET /api/comments/<id>/change and the comment.unchanged flag both come from passageChange (src/comments/change.js), which diffs the two snapshots with src/shared/line-diff.js and keeps the hunks that touch the comment's lines.
 
-Cards are found by walking the rendered DOM for comment nodes, not by searching the source, which is why an example inside a code fence never becomes one. They sit inside #doc and are not prose, so everything that reads the document's text goes through walkProse, which skips them.
+### The page
 
-Saving a comment reloads the document holding scrollTop, where a live reload goes to the active heading and would throw the reader back to the top of the section after every remark. The watcher's echo of the write must therefore never reach reloadCurrent, and it can arrive in two windows: before the PUT has answered (state.commentWrite) and while the reload's own fetch is out (state.viewVersion, claimed as soon as the PUT answers). Each has its own e2e test.
+/api/file carries the comments with the document, so no second request can land after the scroll has settled. renderStoredComments places a card under the block that holds the quote, or at the top labelled "This passage changed" when it is lost; commentCard draws the state line, the unchanged flag, the replies and, for a handled comment and a writable server, Accept, Reopen and Show change.
 
-Adding, editing and deleting are the ctx-menu's, opened from #doc, and it only replaces the browser's menu where it has something to offer: on the selection, on a card, or on a marked passage. The selection is read at pointerdown, not at contextmenu, because macOS selects the word under a right click before contextmenu fires, and reading it then would take the browser's menu away from every word on the page.
+Every write of the comment file sends comments-changed on /api/events to every page, because a comment Claude handles through its plugin changes no document and no watcher would tell. The page ignores the event while one of its own sends is out (commentSends), since that send reloads the document itself, holding scrollTop. loadFile keeps the event stream when it reloads the same file: a stream opened again would miss an event sent while it was down, which is exactly the resolve that triggered the reload. e2e "Show change" goes red without that guard.
 
-Touch cannot use any of that: iOS Safari never fires contextmenu, and on Android the long press that does is how text is selected. There a selection raises #comment-button at the foot of the screen, and a tap on a card or marked passage opens the same menu. Which of the two applies follows the last pointer's type, not the screen width. startComment opens the composer without awaiting anything, because iOS raises the keyboard only for a focus() inside the tap.
+Adding, editing and deleting are the ctx-menu's, opened from #doc, and it only replaces the browser's menu where it has something to offer: on the selection, on a card, or on a marked passage. The selection is read at pointerdown, not at contextmenu, because macOS selects the word under a right click before contextmenu fires.
 
-The Comments tab of the right pane is built from the same cards renderComments makes, so the list and the page cannot disagree. Which tab is open is deliberately not persisted: the outline is the default.
+Touch cannot use any of that: iOS Safari never fires contextmenu, and on Android the long press that does is how text is selected. There a selection raises #comment-button at the foot of the screen, and a tap on a card or marked passage opens the same menu. Which applies follows the last pointer's type, not the screen width. startComment opens the composer without awaiting anything, because iOS raises the keyboard only for a focus() inside the tap.
 
-The composer lives outside #doc and keeps the source it was opened against, so a file that changes while somebody is typing costs them nothing: followBlock finds the same block at its new line, and only a block that was itself rewritten is refused, with the text still in the box.
+Cards sit inside #doc and are not prose, so everything that reads the document's text goes through walkProse, which skips them. The Comments tab is built from the same cards, so the list and the page cannot disagree. Which tab is open is deliberately not persisted.
 
-## Known flaky test
+### The Claude plugin
 
-e2e/comments.spec.js "a comment removed on disk leaves the page" fails about one run in three, on markdown-explorer's own history as much as here: the disk write can land before the page has settled the comment it just saved. The inline comment format it covers is being replaced by the comment store (docs/adr/comments.md), so the test is rewritten there rather than patched.
+plugins/claude/server.js keeps a ledger, comments.json beside the status file, of the ids it may send and the reply count each had when sent. Ids already in the comment file at its first start are planted (docs/adr/security.md) and never due. A send writes batch-<id>.json beside the status file and prints send-comments; the ledger records the batch only when the status file reports that request accepted, so test/claude-plugin.test.js covers a dropped send staying due and the ledger surviving a restart. The dock's calls list carries send and resolve; resolve is refused for an id the ledger has not sent. The dock side is ~/.claude/mods/dock/hooks/tabs/rdk.tsx in the dotfiles repo; change both in step.
+
+### e2e
+
+e2e/comments.spec.js empties .reviewdesk before each test and plants comments with formatCommentFile. Requests that stand in for Claude or another page go through http.request with an Origin header, since fetch drops Origin.

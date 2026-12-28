@@ -516,8 +516,8 @@ The dock computes status from engine events and keeps four flags: the main loop 
 3. The Send button is disabled when busy, when the page has not connected to Reviewdesk or to Claude Code, and when this tab still has a request without a result.
 4. The Stop button is shown when the main loop has a running turn and the dock knows that turn's turnId, even while the turn is waiting for permission approval in the CLI: that is when the reader most often wants to stop.
 5. Comment block:
-   - "Send N comments": N is the number of unsent comments across every file of the session (answers and watched files), counted by the dock on disk.
-   - When the open document is dirty: "Save and send comments" (no N, because comments in the unsaved buffer have not been counted). Clicking it calls ctx.document.save() and then sends.
+   - "Send N comments": N is the number of comments the plugin counts as due (comments.md, built so far), plus the files of the session the reader edited directly, which the dock counts on disk.
+   - When the open document is dirty: "Save and send comments" (no N, because edits in the unsaved buffer have not been counted). Clicking it calls ctx.document.save() and then sends.
    - When ctx.document.isComposing: the button is disabled, labelled "Composing a comment".
    - N is 0 and not dirty: the block is hidden.
    - Disabled under the same conditions as the Send button, so within a tab, comments cannot be sent squeezed in right after a prompt that has no result yet.
@@ -546,7 +546,7 @@ sequenceDiagram
    | Route | Method | payload | writes | Body | Returns |
    |---|---|---|---|---|---|
    | prompt | POST | true | false | { text }, non-empty, at most 32 KiB | 200 { id } |
-   | send-comments | POST | false | false | none | 200 { id } |
+   | send-comments | POST | false | false | { text? }, a prompt to send after the comments | 200 { id } |
    | stop | POST | false | false | none | 200 { id } |
    | seen | POST | false | false | { path } of the answer the reader just opened | 200 { id } |
    | status | GET | | | | The current status |
@@ -560,15 +560,16 @@ sequenceDiagram
    - requests are processed outside the read loop, through a queue shared with the send-comments button in the CLI. The read loop does not await processing. Each reviewdesk spawn gets a generation number; requests read from an older spawn are dropped.
 5. The busy lock lives in the dock: prompt and send-comments are rejected when busy, with result rejected and a reason.
 6. prompt.submit is called with asUser and without wait: false, so even if a prompt slips past the lock, it waits until the session is idle instead of cutting into the running turn. The dock waits for the submit result: if the result has a drop (rejected by a hook, a host limit), result is dropped with the reason.
-7. send-comments removes comments from a file only after the submit is accepted. If it is dropped, the comments stay in the file untouched. If a file is saved again while the submit is pending, it keeps its comments, to be carried by the next send, instead of being overwritten with the version built earlier. The send button in the CLI goes through the same path.
-8. stop calls $.turn.abort({ turnId }) with the turnId taken from the main loop's turn.start.
-9. Status file: the path is chosen by the dock and passed through --plugin-opt claude.status. The dock puts it in the session's .orig directory, a directory starting with a dot, so it does not appear in the tree and does not wake the watcher. The session directory sits next to the transcript file and is writable only by the user; it is not placed under /tmp, where another user could pre-create the parent directory and then swap the status file or the .orig originals. Content: { updatedAt, state (idle, running, waiting, done), busy, canStop, turnStartedAt, pendingComments, lastReply, requests }. requests keeps the 20 most recent results { id, type, result, reason }, not just the last one: two requests a few milliseconds apart are written within the same 500ms read cycle, and the page of the first request must still find its id. The dock rewrites the file every 2 seconds even when nothing changed (so updatedAt serves as a heartbeat) and immediately on any change, writing a temp file and then renaming it, because the engine's $.fs.write is not atomic while $.fs.rename is. The dock writes the file for the first time before spawning reviewdesk, so the server half sees a heartbeat as soon as it activates.
-10. lastReply is the file name of the latest answer, relative to the session directory, which is also the reviewdesk root.
-11. The server half passes to the page only the fields of the table above, with the correct types, whatever else the file contains.
+7. send-comments writes the due comments to batch-<id>.json beside the status file before printing the line, and the dock reads that file once and deletes it. The plugin marks the comments sent only when the status file reports the request accepted; if it is dropped, they stay due. Comments are never removed from comments.md by a send: they stay until the reader accepts or reopens them. The dock moves an edited file's original forward only after the submit is accepted, and keeps it when the file was saved again meanwhile, so the newer edit goes out with the next send. The send button in the CLI writes a send call and comes back through the same path.
+8. The dock calls the plugin through calls in the status file: { id, type: send } and { id, type: resolve, comment, outcome, note }, the latter from Claude's reviewdesk_resolve_comment tool. The plugin handles each id once and answers with a reply line { id, ok, error? }. It also prints a pending line { id, count } whenever the number of due comments changes.
+9. stop calls $.turn.abort({ turnId }) with the turnId taken from the main loop's turn.start.
+10. Status file: the path is chosen by the dock and passed through --plugin-opt claude.status. The dock puts it in the session's .orig directory, a directory starting with a dot, so it does not appear in the tree and does not wake the watcher. The session directory sits next to the transcript file and is writable only by the user; it is not placed under /tmp, where another user could pre-create the parent directory and then swap the status file or the .orig originals. Content: { updatedAt, state (idle, running, waiting, done), busy, canStop, turnStartedAt, pendingComments, lastReply, requests, calls }. pendingComments counts only the direct edits; the plugin adds its own due comments before passing it to the page. requests keeps the 20 most recent results { id, type, result, reason }, not just the last one: two requests a few milliseconds apart are written within the same 500ms read cycle, and the page of the first request must still find its id. The dock rewrites the file every 2 seconds even when nothing changed (so updatedAt serves as a heartbeat) and immediately on any change, writing a temp file and then renaming it, because the engine's $.fs.write is not atomic while $.fs.rename is. The dock writes the file for the first time before spawning reviewdesk, so the server half sees a heartbeat as soon as it activates.
+11. lastReply is the file name of the latest answer, relative to the session directory, which is also the reviewdesk root.
+12. The server half passes to the page only the fields of the table above, with the correct types, whatever else the file contains.
 
 ### Conditions already in the dock
 
-The dock sends only comment lines that are not in the .orig original, compared after trimming whitespace and counted by number of occurrences, and does not send comments of a file without an original. File paths containing control characters are rejected, and paths and the opening sentence are forced onto one line when assembling the prompt. This way the send button on the web cannot send pre-planted comment lines or lines injected through file names.
+The plugin sends only comments made after its first start in this session folder (security.md, Comments) and refuses a resolve for a comment it did not send. The dock sends only edits that differ from the .orig original, and does not send a file without an original. File paths containing control characters are rejected; paths, quotes and the opening sentence are forced onto one line, and comment bodies are indented under their id, when assembling the prompt. This way the send button on the web cannot send planted comments or lines injected through file names.
 
 ## 15. Version 1 scope and roadmap
 
@@ -617,7 +618,8 @@ Build order for version 1; all three steps already have code and tests:
    - a stdout line split across two chunks is still joined; a stderr chunk in between does not corrupt the stdout line; an overly long line is dropped;
    - restarting reviewdesk while a request is being processed does not push the tab into the error state;
    - prompts are rejected when busy, including while waiting; background agents do not make it busy;
-   - when the submit is dropped, the comments stay in the file and the request's result in requests is dropped;
+   - when the submit is dropped, the comments stay due and the request's result in requests is dropped;
+   - reviewdesk_resolve_comment writes a resolve call and answers with the plugin's reply, or says the plugin did not answer;
    - stop calls abort with the correct turnId;
    - when reviewdesk exits with code 2 because of the plugin, the dock reruns it without --require-plugin and --plugin-opt.
 
