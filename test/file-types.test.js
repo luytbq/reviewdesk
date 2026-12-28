@@ -36,8 +36,8 @@ async function start(t, files, tamper = () => {}) {
   return { root, base, json, put };
 }
 
-test('the shipped plugins open markdown and csv without any flag', async (t) => {
-  const { json, base } = await start(t, { 'a.md': '# A\n\n[d](d.csv) [t](t.txt)\n', 'd.csv': 'name,qty\nneedle,2\n', 't.txt': 'x' });
+test('the shipped plugins open markdown, csv and text without any flag', async (t) => {
+  const { json, base } = await start(t, { 'a.md': '# A\n\n[d](d.csv) [t](t.dat)\n', 'd.csv': 'name,qty\nneedle,2\n', 't.dat': 'x' });
 
   const { children } = await json('/api/tree');
   assert.deepEqual(children.map((c) => c.name), ['a.md', 'd.csv']);
@@ -48,11 +48,11 @@ test('the shipped plugins open markdown and csv without any flag', async (t) => 
 
   const { html } = await json('/api/file?path=a.md');
   assert.match(html, /data-md-link="d\.csv"/);
-  assert.match(html, /href="\/files\/t\.txt"/);
+  assert.match(html, /href="\/files\/t\.dat"/);
 
   assert.equal((await json('/api/search?q=needle')).results[0].path, 'd.csv');
-  assert.equal((await fetch(`${base}/api/file?path=t.txt`)).status, 400);
-  assert.deepEqual((await json('/api/config')).fileTypes.map((f) => f.id), ['csv.table', 'markdown.document']);
+  assert.equal((await fetch(`${base}/api/file?path=t.dat`)).status, 400);
+  assert.deepEqual((await json('/api/config')).fileTypes.map((f) => f.id), ['csv.table', 'markdown.document', 'text.source']);
 });
 
 test('a csv file saves through the same version lock', async (t) => {
@@ -165,5 +165,5 @@ test('a file type brings its stylesheet as a file of its plugin, read once at lo
 test('the shipped plugins load when the served directory holds the package', async () => {
   const root = await resolveRoot(path.join(import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname), '..'));
   const host = await loadPlugins([], { root, appVersion: APP_VERSION, host: '0.0.0.0' });
-  assert.deepEqual(host.shipped.map((p) => p.manifest.name), ['csv', 'markdown']);
+  assert.deepEqual(host.shipped.map((p) => p.manifest.name), ['csv', 'markdown', 'text']);
 });

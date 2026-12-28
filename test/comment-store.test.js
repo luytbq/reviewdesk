@@ -120,7 +120,7 @@ test('every lock of a write guards the comment routes', async (t) => {
     assert.equal((await call('DELETE', `/api/comments/${id}`, undefined, headers)).status, status);
   }
   assert.equal((await add({ path: '../d.csv' })).status, 403);
-  assert.equal((await add({ path: 'notes.txt' })).status, 400);
+  assert.equal((await add({ path: 'notes.dat' })).status, 400);
   // A changed document still takes a comment whose quote is in it, and refuses one whose quote is gone.
   assert.equal((await add({ version: 'old', quote: 'gone' })).status, 409);
   assert.equal((await add({ text: ' ' })).status, 400);

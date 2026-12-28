@@ -51,7 +51,7 @@ async function fixture() {
   await fs.mkdir(path.join(root, 'docs'), { recursive: true });
   await fs.writeFile(path.join(root, 'README.md'), '# Hello\n\n<!-- a note to self -->\n');
   await fs.writeFile(path.join(root, 'docs', 'guide.md'), '# Guide\n');
-  await fs.writeFile(path.join(root, 'notes.txt'), 'plain');
+  await fs.writeFile(path.join(root, 'notes.dat'), 'plain');
   return root;
 }
 
@@ -168,9 +168,9 @@ test('save', async (t) => {
   });
 
   await t.test('a path that is not markdown is refused', async () => {
-    const res = await save(port, 'notes.txt', { source: 'x', version: 'v', eol: 'lf' });
+    const res = await save(port, 'notes.dat', { source: 'x', version: 'v', eol: 'lf' });
     assert.equal(res.status, 400);
-    assert.equal(await fs.readFile(path.join(root, 'notes.txt'), 'utf8'), 'plain');
+    assert.equal(await fs.readFile(path.join(root, 'notes.dat'), 'utf8'), 'plain');
   });
 
   await t.test('a malformed body is refused', async () => {
@@ -316,7 +316,7 @@ test('an atomic write leaves nothing behind and keeps the file it replaced', asy
 
   // The temp file is a sibling, so a save that crashed would leave litter in the
   // reader's own directory.
-  assert.deepEqual((await fs.readdir(root)).sort(), ['README.md', 'docs', 'notes.txt']);
+  assert.deepEqual((await fs.readdir(root)).sort(), ['README.md', 'docs', 'notes.dat']);
 
   if (process.platform !== 'win32') {
     // rename() gives the new file default permissions. A document that was not

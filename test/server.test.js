@@ -35,7 +35,7 @@ async function fixture() {
   await fs.mkdir(path.join(root, 'docs', 'img'), { recursive: true });
   await fs.writeFile(path.join(root, 'README.md'), '# Hello\n\n## Café\n');
   await fs.writeFile(path.join(root, 'docs', 'guide.md'), '# Guide\n');
-  await fs.writeFile(path.join(root, 'notes.txt'), 'plain');
+  await fs.writeFile(path.join(root, 'notes.dat'), 'plain');
   await fs.writeFile(path.join(root, '.env'), 'SECRET=hunter2');
   await fs.writeFile(path.join(root, 'docs', 'img', 'a.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   return root;
@@ -88,7 +88,7 @@ test('server', async (t) => {
 
   await t.test('404 for a missing file, 400 for a non-markdown one', async () => {
     assert.equal((await fetch(`${base}/api/file?path=nope.md`)).status, 404);
-    assert.equal((await fetch(`${base}/api/file?path=notes.txt`)).status, 400);
+    assert.equal((await fetch(`${base}/api/file?path=notes.dat`)).status, 400);
     assert.equal((await fetch(`${base}/api/file`)).status, 400);
   });
 
@@ -132,7 +132,7 @@ test('server', async (t) => {
 
   await t.test('refuses non-images through /files by default', async () => {
     assert.equal((await fetch(`${base}/files/.env`)).status, 403);
-    assert.equal((await fetch(`${base}/files/notes.txt`)).status, 403);
+    assert.equal((await fetch(`${base}/files/notes.dat`)).status, 403);
   });
 
   await t.test('refuses traversal through /files', async () => {
@@ -165,7 +165,7 @@ test('server with --serve-all', async (t) => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  assert.equal((await fetch(`${base}/files/notes.txt`)).status, 200);
+  assert.equal((await fetch(`${base}/files/notes.dat`)).status, 200);
   // Every file is not every secret: that takes --serve-secrets.
   assert.equal((await fetch(`${base}/files/.env`)).status, 403);
   // Opening the allowlist must not open the root.
@@ -230,10 +230,10 @@ test('server with --prefix', async (t) => {
   });
 
   await t.test('rendered asset urls carry the mount point', async () => {
-    await fs.writeFile(path.join(root, 'docs', 'pic.md'), '![a](img/a.png)\n\n[t](../notes.txt)\n');
+    await fs.writeFile(path.join(root, 'docs', 'pic.md'), '![a](img/a.png)\n\n[t](../notes.dat)\n');
     const { html } = await (await fetch(`${base}/api/file?path=docs/pic.md`)).json();
     assert.match(html, /src="\/docs-site\/files\/docs\/img\/a\.png"/);
-    assert.match(html, /href="\/docs-site\/files\/notes\.txt"/);
+    assert.match(html, /href="\/docs-site\/files\/notes\.dat"/);
   });
 
   await t.test('an encoded mount point still matches', async () => {

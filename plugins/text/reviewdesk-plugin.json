@@ -1,0 +1,22 @@
+{
+  "name": "text",
+  "displayName": "Code and text",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "server": "./server.js",
+  "contributes": {
+    "fileTypes": [
+      {
+        "id": "text.source",
+        "title": "Source",
+        "extensions": [
+          ".java", ".go", ".js", ".ts", ".py", ".sh", ".sql", ".json", ".yaml", ".yml", ".xml",
+          ".properties", ".toml", ".ini", ".html", ".svg", ".css", ".mmd", ".txt", ".log"
+        ],
+        "names": ["Dockerfile", "Makefile"],
+        "editable": true,
+        "style": "./text.css"
+      }
+    ]
+  }
+}

@@ -105,7 +105,7 @@ Status: Accepted
 
 Why: these are the files Claude produces most, and they need nothing beyond the two dependencies already in use.
 
-markdown and csv are built; text, diff and media are not yet.
+markdown, csv and text are built; diff and media are not yet. text also claims .svg, which security.md keeps to its source like .html. Its lines are one block each, so a selection over several lines names its first and last line and the card goes under the last; the line number is a pseudo-element, never copied with the code. Past 1 MiB a file is shown without highlighting, with a note.
 
 Consequences: docx, xlsx and drawio come later, each as its own file type plugin. A diff between two git revisions comes later through a source plugin.
 

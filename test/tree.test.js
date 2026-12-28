@@ -29,7 +29,7 @@ test('lists markdown and ignores everything else', async (t) => {
     'notes.markdown': '# n',
     'old.mkd': '# o',
     'legacy.mdown': '# l',
-    'script.js': 'x',
+    'script.rs': 'x',
     'image.png': 'x',
   });
   t.after(() => fs.rm(root, { recursive: true, force: true }));
@@ -44,8 +44,8 @@ test('lists markdown and ignores everything else', async (t) => {
 test('prunes directories with no markdown anywhere beneath them', async (t) => {
   const root = await fixture({
     'docs/guide.md': '# g',
-    'src/index.js': 'x',
-    'src/util/helper.js': 'x',
+    'src/index.rs': 'x',
+    'src/util/helper.rs': 'x',
     'assets/logo.png': 'x',
     'deep/a/b/c/found.md': '# f',
   });

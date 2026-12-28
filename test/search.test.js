@@ -79,7 +79,7 @@ test('only the files the tree shows are searched', async (t) => {
     'keep.md': 'find the needle here\n',
     'node_modules/pkg/dep.md': 'needle in a dependency\n',
     '.hidden/secret.md': 'needle in a dotfile dir\n',
-    'notes.txt': 'needle in a file no plugin opens\n',
+    'notes.dat': 'needle in a file no plugin opens\n',
   });
   t.after(() => fs.rm(root, { recursive: true, force: true }));
 

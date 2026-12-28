@@ -57,7 +57,7 @@ The code is split by the stage of the review loop it serves (docs/adr/code-layou
 | src/plugins/ | plugin loading, manifest, the api a plugin's server half gets (loader.js); the global plugin file (config.js); the rdk plugin command and what a run loads (manage.js) |
 | src/shared/ | DOM-free modules: the comment file parser, the line diff. Not served to the page yet |
 | web/ | the page: app.js, the dock and plugin ctx, styles, vendored mermaid |
-| plugins/markdown/, plugins/csv/ | the shipped file type plugins, loaded on every start |
+| plugins/markdown/, plugins/csv/, plugins/text/ | the shipped file type plugins, loaded on every start |
 | plugins/claude/ | the Claude plugin: the user turns it on with rdk plugin enable claude, the dock mod's RDK tab requires it with --require-plugin |
 
 Imports go one way: server may use workspace, documents, comments and plugins; comments uses only workspace; nothing imports server.

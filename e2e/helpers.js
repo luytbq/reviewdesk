@@ -110,7 +110,7 @@ export async function launch({ readOnly = false, prefix = '', password = null, t
       '- [to the naïve approach](../README.md#naïve-approach)\n' +
       '- [outbound](https://example.com)\n',
   );
-  await fs.writeFile(path.join(root, 'src', 'index.js'), 'console.log(1)'); // no plugin opens it: must be pruned
+  await fs.writeFile(path.join(root, 'src', 'index.rs'), 'fn main() {}'); // no plugin opens it: must be pruned
 
   clearTreeCache();
   const pluginDirs = [];

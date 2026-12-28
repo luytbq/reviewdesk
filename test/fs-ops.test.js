@@ -51,7 +51,7 @@ async function fixture() {
   await fs.writeFile(path.join(root, 'README.md'), '# Hello\n');
   await fs.writeFile(path.join(root, 'docs', 'guide.md'), '# Guide\n');
   await fs.writeFile(path.join(root, 'docs', 'other.md'), '# Other\n');
-  await fs.writeFile(path.join(root, 'notes.txt'), 'plain');
+  await fs.writeFile(path.join(root, 'notes.dat'), 'plain');
   return root;
 }
 
@@ -149,9 +149,9 @@ test('create', async (t) => {
   });
 
   await t.test('a path that is not markdown is refused', async () => {
-    const res = await create(port, 'script.sh');
+    const res = await create(port, 'script.rs');
     assert.equal(res.status, 400);
-    await assert.rejects(fs.stat(path.join(root, 'script.sh')));
+    await assert.rejects(fs.stat(path.join(root, 'script.rs')));
   });
 
   await t.test('a caller that is not our page is refused, and nothing is created', async () => {
@@ -246,9 +246,9 @@ test('rename', async (t) => {
 
   await t.test('markdown in, markdown out', async () => {
     const { version } = await raw(base, 'docs/handbook.md');
-    const res = await rename(port, { from: 'docs/handbook.md', to: 'docs/handbook.txt', version });
+    const res = await rename(port, { from: 'docs/handbook.md', to: 'docs/handbook.dat', version });
     assert.equal(res.status, 400);
-    assert.equal((await rename(port, { from: 'notes.txt', to: 'notes.md', version: 'x' })).status, 400);
+    assert.equal((await rename(port, { from: 'notes.dat', to: 'notes.md', version: 'x' })).status, 400);
   });
 
   await t.test('a malformed body is refused', async () => {
@@ -314,8 +314,8 @@ test('delete', async (t) => {
   });
 
   await t.test('a path that is not markdown is refused', async () => {
-    assert.equal((await del(port, 'notes.txt')).status, 400);
-    assert.ok(await fs.stat(path.join(root, 'notes.txt')));
+    assert.equal((await del(port, 'notes.dat')).status, 400);
+    assert.ok(await fs.stat(path.join(root, 'notes.dat')));
   });
 
   await t.test('a caller that is not our page is refused, and nothing is deleted', async () => {
@@ -408,8 +408,8 @@ test('duplicate', async (t) => {
   });
 
   await t.test('markdown in, markdown out', async () => {
-    assert.equal((await duplicate(port, { from: 'docs/guide.md', to: 'docs/guide.txt' })).status, 400);
-    assert.equal((await duplicate(port, { from: 'notes.txt', to: 'notes-copy.md' })).status, 400);
+    assert.equal((await duplicate(port, { from: 'docs/guide.md', to: 'docs/guide.dat' })).status, 400);
+    assert.equal((await duplicate(port, { from: 'notes.dat', to: 'notes-copy.md' })).status, 400);
   });
 
   await t.test('both names pass containment before anything else', async () => {
@@ -490,7 +490,7 @@ test('move', async (t) => {
   });
 
   await t.test('markdown in, markdown out', async () => {
-    assert.equal((await move(port, { from: 'notes.txt', to: 'docs/notes.md', version: 'x' })).status, 400);
+    assert.equal((await move(port, { from: 'notes.dat', to: 'docs/notes.md', version: 'x' })).status, 400);
   });
 
   await t.test('a caller that is not our page is refused', async () => {

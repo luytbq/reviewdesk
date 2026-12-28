@@ -27,7 +27,7 @@ test.beforeAll(async () => {
     'base64',
   );
   await fs.writeFile(path.join(root, 'dot.png'), png);
-  await fs.writeFile(path.join(root, 'assets.md'), '# Assets\n\n![dot](./dot.png)\n\n[src](./src/index.js)\n');
+  await fs.writeFile(path.join(root, 'assets.md'), '# Assets\n\n![dot](./dot.png)\n\n[src](./src/index.rs)\n');
   clearTreeCache();
 });
 
@@ -94,9 +94,9 @@ test('a rendered image and a non-markdown link carry the mount point', async ({ 
   await expect(img).toHaveAttribute('src', `/${PREFIX}/files/dot.png`);
   expect(await img.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
 
-  await expect(page.locator('#doc a[href$="index.js"]')).toHaveAttribute(
+  await expect(page.locator('#doc a[href$="index.rs"]')).toHaveAttribute(
     'href',
-    `/${PREFIX}/files/src/index.js`,
+    `/${PREFIX}/files/src/index.rs`,
   );
 
   expect(failures).toEqual([]);

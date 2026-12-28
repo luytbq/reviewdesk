@@ -1,0 +1,36 @@
+/* Lines are blocks, so a selection over several of them still reads as lines
+   when copied, and the number in front of each is a pseudo-element that is
+   never selected or copied. */
+.text-view .text-source {
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.text-view .text-line {
+  display: block;
+  position: relative;
+  min-height: 1lh;
+  padding-left: 4.5em;
+}
+
+.text-view .text-line::before {
+  content: attr(data-n);
+  position: absolute;
+  left: 0;
+  width: 3.5em;
+  color: var(--rd-fg-muted);
+  text-align: right;
+  user-select: none;
+}
+
+.text-view .text-note {
+  color: var(--rd-fg-muted);
+}
+
+/* A card sits among the lines: it is prose, not code. */
+.text-view .rd-comment {
+  margin: var(--rd-space-1) 0 var(--rd-space-2) 4.5em;
+  font-family: var(--rd-font-ui);
+  white-space: normal;
+}
