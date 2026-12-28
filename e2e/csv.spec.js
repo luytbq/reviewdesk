@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import { launch, saveOnDisk } from './helpers.js';
@@ -21,6 +22,10 @@ test('a csv opens from the explorer as a table', async ({ page }) => {
   await page.locator('#tree a.file[data-path="data.csv"]').click();
   await expect(page.locator('#doc thead th:not(.csv-line)')).toHaveText(['name', 'qty']);
   await expect(page.locator('#doc tbody td:not(.csv-line)')).toHaveText(['apple, red', '2', '<b>pear</b>', '3']);
+  // the plugin's stylesheet, held to the document: line numbers drawn, the page around it untouched
+  await expect(page.locator('#doc tbody .csv-line').first()).toHaveAttribute('data-n', '2');
+  expect(await page.locator('#doc tbody .csv-line').first().evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"2"');
+  await expect(page.locator('#doc')).not.toContainText('csv-view');
 });
 
 test('a csv is edited as text, and the table follows the save', async ({ page }) => {
@@ -106,4 +111,27 @@ test('a rename without an extension keeps the file a csv', async ({ page }) => {
   await page.locator('.tree-input').press('Enter');
   await expect(page.locator('#tree a.file[data-path="stock.csv"]')).toBeVisible();
   await fs.rm(path.join(app.root, 'stock.csv'));
+});
+
+test("a file type's stylesheet reaches nothing outside the document, a stray brace included", async ({ page }) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-grid-'));
+  await fs.writeFile(
+    path.join(dir, 'reviewdesk-plugin.json'),
+    JSON.stringify({ name: 'grid', version: '1.0.0', apiVersion: 1, server: './server.js', contributes: { fileTypes: [{ id: 'grid.grid', title: 'Grid', extensions: ['.grid'], style: './grid.css' }] } }),
+  );
+  await fs.writeFile(
+    path.join(dir, 'server.js'),
+    `export function activate(api) { api.fileTypes.registerRenderer('grid.grid', ({ text }) => ({ html: '<p class="grid" data-line="0" data-line-end="1">' + text + '</p>', title: 'g', headings: [] })); }`,
+  );
+  await fs.writeFile(path.join(dir, 'grid.css'), '.grid { color: rgb(255, 0, 0); }\n#tree { display: none; }\n} #tree { display: none; } x {');
+  const other = await launch({ plugins: [{ dir }] });
+  try {
+    await saveOnDisk(other.root, 'a.grid', 'cell');
+    await page.goto(`${other.base}/?path=a.grid`);
+    await expect(page.locator('#doc .grid')).toHaveCSS('color', 'rgb(255, 0, 0)');
+    await expect(page.locator('#tree')).toBeVisible();
+  } finally {
+    await other.stop();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

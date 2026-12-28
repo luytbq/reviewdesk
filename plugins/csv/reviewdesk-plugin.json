@@ -10,7 +10,8 @@
         "id": "csv.table",
         "title": "Table",
         "extensions": [".csv"],
-        "editable": true
+        "editable": true,
+        "style": "./csv.css"
       }
     ]
   }

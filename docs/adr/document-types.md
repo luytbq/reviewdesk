@@ -20,6 +20,7 @@ The declaration is static, in the manifest, so the core knows every type before 
 2. title: the name of this view in the view switcher, for a file that several types claim.
 3. editable: whether the file may be edited. Without it the file is read-only, and the core refuses to save it.
 4. maxBytes: the size limit, never above the core's 5 MB, which is the default.
+5. style: a .css file of the plugin, applied to the document while it shows this type (see below).
 
 The registry in src/documents merges the declarations of every enabled plugin. The tree, search, the document routes and links between documents all ask the registry, and nothing else tests an extension.
 
@@ -71,6 +72,16 @@ An outside plugin gets api.fileTypes and renders the same way. The core passes e
 Why: markdown-it and highlight.js run on the server, and html with source lines on it lets the core handle scrolling and selection for every type alike. An outside file type plugin on the same footing lets a user replace a shipped one (plugins.md).
 
 Security: the trust given to an outside renderer; see security.md, Plugins.
+
+## A file type brings its look as a stylesheet held to the document
+
+Status: Accepted
+
+A file type may name a .css file of its plugin as style. The loader reads it once at load, at most 64 KiB, and refuses the plugin when it is missing or outside the plugin folder. The page gets the text with the file types from /api/config, and the file route names the type of each document, so the page applies the stylesheet of the type it is showing. The page parses the stylesheet on its own, then nests every rule the parser kept under #doc, so no rule reaches reviewdesk around the document, and a stray brace cannot close the nesting early since the parser's rules are always balanced.
+
+Why: the core defuses every style tag in a renderer's html (A file type plugin renders on the server), because it cannot tell the plugin's own style tag from one a document smuggled through. The plugin's look therefore needs a channel that never carries document content.
+
+Consequences: csv draws its line numbers from csv.css. A plugin that wants to style anything outside the document has no way to.
 
 ## When several types claim a file, the plugin listed later opens it
 

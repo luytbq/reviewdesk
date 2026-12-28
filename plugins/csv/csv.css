@@ -1,0 +1,19 @@
+/* The line number is drawn from an attribute, so that selecting rows does not copy it along with the data. */
+.csv-view td,
+.csv-view th {
+  max-width: 40em;
+  vertical-align: top;
+  text-align: left;
+  white-space: pre-wrap;
+}
+
+.csv-view .csv-line {
+  color: var(--rd-fg-muted);
+  font-weight: normal;
+  text-align: right;
+  user-select: none;
+}
+
+.csv-view .csv-line::before {
+  content: attr(data-n);
+}

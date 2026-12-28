@@ -135,6 +135,33 @@ test('an outside plugin listed after csv opens .csv in its place, with a warning
   await assert.rejects(load('csv'), /shipped with reviewdesk/);
 });
 
+test('a file type brings its stylesheet as a file of its plugin, read once at load and given to the page', async (t) => {
+  const root = await resolveRoot(await fs.mkdtemp(path.join(os.tmpdir(), 'rd-types-')));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-plugin-'));
+  t.after(() => Promise.all([root, dir].map((d) => fs.rm(d, { recursive: true, force: true }))));
+  const write = (style) =>
+    fs.writeFile(
+      path.join(dir, 'reviewdesk-plugin.json'),
+      JSON.stringify({ name: 'grid', version: '1.0.0', apiVersion: 1, server: './server.js', contributes: { fileTypes: [{ id: 'grid.grid', title: 'Grid', extensions: ['.grid'], style }] } }),
+    );
+  await fs.writeFile(path.join(dir, 'server.js'), `export function activate(api) { api.fileTypes.registerRenderer('grid.grid', () => ({ html: '', title: 'g', headings: [] })); }`);
+  await fs.writeFile(path.join(dir, 'grid.css'), '.grid { color: red; }');
+  const load = () => loadPlugins([{ dir }], { root, appVersion: APP_VERSION, checkPermissions: false, stderr: () => {} });
+
+  await write('./grid.css');
+  const host = await load();
+  assert.equal(host.fileTypes.describe().find((d) => d.id === 'grid.grid').style, '.grid { color: red; }');
+  assert.equal(host.fileTypes.describe().find((d) => d.id === 'csv.table').style.includes('.csv-view .csv-line::before'), true);
+  await host.deactivate();
+
+  await write('./missing.css');
+  await assert.rejects(load(), /cannot read \.\/missing\.css/);
+  await write('../outside.css');
+  await assert.rejects(load(), /cannot read/);
+  await write('./grid.js');
+  await assert.rejects(load(), /style must be the path of a \.css file/);
+});
+
 test('the shipped plugins load when the served directory holds the package', async () => {
   const root = await resolveRoot(path.join(import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname), '..'));
   const host = await loadPlugins([], { root, appVersion: APP_VERSION, host: '0.0.0.0' });

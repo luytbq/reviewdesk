@@ -71,6 +71,6 @@ export class FileTypeRegistry {
 
   /** What /api/config tells the page. */
   describe() {
-    return this.#types.map(({ id, title, extensions, names, editable }) => ({ id, title, extensions, names, editable }));
+    return this.#types.map(({ id, title, extensions, names, editable, style }) => ({ id, title, extensions, names, editable, style: style ?? null }));
   }
 }

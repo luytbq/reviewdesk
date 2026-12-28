@@ -351,6 +351,7 @@ export function createApp({
       headings,
       title,
       hasMermaid,
+      type: type.id,
       editable: type.editable,
       ...(await storedComments(relOf(abs), buf.toString('utf8'))),
       mtime: stat.mtimeMs,

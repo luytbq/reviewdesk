@@ -75,14 +75,6 @@ export function parseCsv(source, delimiter = null) {
 const escapeHtml = (s) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-// The line number is drawn by css from an attribute, so that selecting rows does
-// not copy it along with the data.
-const STYLE = `<style>
-.csv-view td, .csv-view th { white-space: pre-wrap; vertical-align: top; text-align: left; max-width: 40em; }
-.csv-view .csv-line { color: var(--rd-fg-muted); text-align: right; user-select: none; font-weight: normal; }
-.csv-view .csv-line::before { content: attr(data-n); }
-</style>`;
-
 /** The first record is the header row. */
 export function renderCsv(source, relPosix, maxCells = MAX_CELLS) {
   const records = parseCsv(source);
@@ -112,6 +104,6 @@ export function renderCsv(source, relPosix, maxCells = MAX_CELLS) {
   const [head, ...body] = rows;
   return {
     ...page,
-    html: `<div class="csv-view">${STYLE}${note}<table><thead>${head}</thead><tbody>${body.join('\n')}</tbody></table></div>`,
+    html: `<div class="csv-view">${note}<table><thead>${head}</thead><tbody>${body.join('\n')}</tbody></table></div>`,
   };
 }

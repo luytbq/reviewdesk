@@ -46,6 +46,7 @@ const KNOWN_KEYS = new Set([
 ]);
 export const OPTION_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const KNOWN_CONTRIBUTES = new Set(['views', 'commands', 'fileTypes']);
+const MAX_STYLE_BYTES = 64 * 1024;
 /** What a server half may do beyond its own routes; api holds only what the manifest asks for. */
 const CAPABILITIES = new Set(['comments.read', 'comments.resolve']);
 const EXTENSION_RE = /^(\.[a-z0-9_-]+)+$/;
@@ -217,6 +218,9 @@ export function validateManifest(raw, { appVersion, warn = () => {} }) {
       fail(`file type ${type.id}: names must be a list of file names`);
     }
     if (extensions.length + names.length === 0) fail(`file type ${type.id}: needs an extension or a name`);
+    if (type.style !== undefined && (typeof type.style !== 'string' || !/^(\.\/)?[^\\]+\.css$/.test(type.style))) {
+      fail(`file type ${type.id}: style must be the path of a .css file in the plugin folder`);
+    }
     const maxBytes = type.maxBytes ?? MAX_DOCUMENT_BYTES;
     if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_DOCUMENT_BYTES) {
       fail(`file type ${type.id}: maxBytes must be 1 to ${MAX_DOCUMENT_BYTES}`);
@@ -228,6 +232,7 @@ export function validateManifest(raw, { appVersion, warn = () => {} }) {
       names,
       editable: type.editable === true,
       maxBytes,
+      style: type.style ?? null,
     });
   }
 
@@ -513,6 +518,21 @@ export async function inspectPlugin(dir, { appVersion, warn = () => {}, checkPer
       fail(`${key} must stay inside the plugin folder`);
     }
     if (!fs.existsSync(modules[key])) fail(`${key} module ${manifest[key]} does not exist`);
+  }
+  // Read once here: the page gets the text with the file types, so a view's look
+  // needs no request of its own and cannot change under a running server.
+  for (const type of manifest.contributes.fileTypes) {
+    if (type.style === null) continue;
+    let text;
+    try {
+      const abs = await safeResolve(realDir, type.style.replace(/^\.\//, ''));
+      if ((await fsp.stat(abs)).size > MAX_STYLE_BYTES) fail(`file type ${type.id}: ${type.style} is larger than 64 KiB`);
+      text = await fsp.readFile(abs, 'utf8');
+    } catch (err) {
+      if (err instanceof PluginLoadError) throw err;
+      fail(`file type ${type.id}: cannot read ${type.style}`);
+    }
+    type.style = text;
   }
   return { realDir, manifest, modules };
 }

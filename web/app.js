@@ -2461,6 +2461,7 @@ async function loadFile(
   applyTitle();
   refreshModebar();
 
+  applyViewStyle(data.type);
   docEl.innerHTML = data.html; // 1. content in
   decorateCodeBlocks(); // 2. before mermaid, while the diagram source still exists
   renderStoredComments(data.comments); // before anything measures: a card has a height
@@ -2487,6 +2488,39 @@ async function loadFile(
   // A reload of the same file keeps its stream: one opened again would miss an
   // event sent while it was down, such as a comment handled through a plugin.
   if (state.eventsPath !== rel || !state.events || state.events.readyState === EventSource.CLOSED) connectEvents(rel);
+}
+
+const viewSheets = new Map(); // file type id -> its stylesheet, built once
+let viewSheet = null;
+
+/**
+ * A file type's own stylesheet, held to #doc: each rule is nested under it, so
+ * a plugin's css cannot restyle reviewdesk around the document. The rules are
+ * parsed on their own first and nested from what the parser kept, which is
+ * always balanced, so a stray brace in the plugin's text cannot close the
+ * nesting early.
+ */
+function applyViewStyle(typeId) {
+  if (!viewSheets.has(typeId)) {
+    const text = state.fileTypes.find((t) => t.id === typeId)?.style;
+    let sheet = null;
+    if (typeof text === 'string' && text) {
+      try {
+        const parsed = new CSSStyleSheet();
+        parsed.replaceSync(text);
+        sheet = new CSSStyleSheet();
+        sheet.replaceSync(`#doc {\n${[...parsed.cssRules].map((rule) => rule.cssText).join('\n')}\n}`);
+      } catch {
+        sheet = null; // a view without its look is still readable
+      }
+    }
+    viewSheets.set(typeId, sheet);
+  }
+  const next = viewSheets.get(typeId);
+  if (next === viewSheet) return;
+  const others = document.adoptedStyleSheets.filter((s) => s !== viewSheet);
+  document.adoptedStyleSheets = next ? [...others, next] : others;
+  viewSheet = next;
 }
 
 /** Live reload: keep the reader where they were reading, not where they had scrolled. */
