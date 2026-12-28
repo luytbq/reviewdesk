@@ -524,3 +524,23 @@ test('--read-only refuses every write', async (t) => {
   await assert.rejects(fs.stat(path.join(root, 'newdir')));
   await assert.rejects(fs.stat(path.join(root, 'copy.md')));
 });
+
+test('the configuration directory under the root is never read, created in or served', async (t) => {
+  const root = await fixture();
+  const config = path.join(root, 'cfg', 'reviewdesk');
+  await fs.mkdir(config, { recursive: true });
+  await fs.writeFile(path.join(config, 'notes.md'), '# kept\n');
+  const { base, port, stop } = await start(root, { blockedDirs: [config], serveAll: true });
+  t.after(async () => {
+    await stop();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  assert.equal((await fetch(`${base}/api/file?path=cfg/reviewdesk/notes.md`)).status, 403);
+  assert.equal((await fetch(`${base}/api/raw?path=cfg/reviewdesk/notes.md`)).status, 403);
+  assert.equal((await fetch(`${base}/files/cfg/reviewdesk/notes.md`)).status, 403);
+  assert.equal((await create(port, 'cfg/reviewdesk/plugins.md')).status, 403);
+  assert.equal((await create(port, 'cfg/reviewdesk/new/x.md')).status, 403, 'a folder of it that does not exist yet');
+  assert.equal((await create(port, 'cfg/beside.md')).status, 201, 'its parent is an ordinary folder');
+  await fs.rm(config, { recursive: true });
+  assert.equal((await rawPost(port, '/api/folder?path=cfg/reviewdesk')).status, 403, 'the folder itself, before it exists');
+});

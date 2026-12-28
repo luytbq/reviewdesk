@@ -179,7 +179,7 @@ test('loading refuses two plugins of one name, a folder inside the root and a ro
   const root = await makeRoot();
   const a = await makePlugin();
   const b = await makePlugin();
-  await assert.rejects(load([a, b], { root }), /plugin demo: two --plugin folders share this name/);
+  await assert.rejects(load([a, b], { root }), /plugin demo: two plugins share this name/);
 
   const inside = path.join(root, 'plugin');
   await fs.cp(a, inside, { recursive: true });

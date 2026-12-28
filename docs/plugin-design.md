@@ -17,7 +17,7 @@ Goals:
 Non-goals:
 
 1. Isolating plugins from Reviewdesk. A plugin is trusted as much as the reviewdesk command itself (section 13 explains why).
-2. Installing plugins from the browser, a plugin marketplace, automatic updates. Plugins come only from the command line.
+2. Installing plugins from the browser, a plugin marketplace, automatic updates. Plugins come only from the user's global plugin file, which only the rdk plugin command writes (docs/adr/plugins.md).
 3. Letting plugins replace Reviewdesk's built-in UI at will. Plugins add to the areas they are given and decorate through named hooks; modifying Reviewdesk's DOM is outside the commitment.
 
 ## 2. Who uses it and for what
@@ -26,7 +26,7 @@ Non-goals:
 
 1. Reader: the person who opens the Reviewdesk page. They see plugins through tabs and badges and do not need to know what a plugin is.
 2. Plugin author: writes a directory containing a manifest, a server half and a page half. The first plugin is the Claude plugin of the dock mod; later there may be others.
-3. Host: the program that passes the --plugin flag when starting reviewdesk and reads its stdout. For the Claude plugin, the host is the dock mod of Claude Code.
+3. Host: the program that starts reviewdesk, names the plugin it depends on with --require-plugin, passes its options with --plugin-opt, and reads its stdout. For the Claude plugin, the host is the dock mod of Claude Code.
 
 ### Use cases version 1 must serve
 
@@ -150,10 +150,12 @@ Existing z-index values in style.css: pane header 1, drawer backdrop 8, drawer 9
 
 ## 7. Manifest
 
-Each plugin is a directory with a reviewdesk-plugin.json file at its top level. The command-line flag points to that directory:
+Each plugin is a directory with a reviewdesk-plugin.json file at its top level. The user installs it once, and every later run loads it (docs/adr/plugins.md has the plugin file and every rdk plugin command):
 
 ```
-rdk <document directory> --plugin <plugin directory> [--plugin-opt <name>.<key>=<value> ...] [--plugin ...]
+rdk plugin add <plugin directory>      # an outside plugin
+rdk plugin enable <name>               # a plugin shipped in the package, such as claude
+rdk <document directory> [--require-plugin <name> ...] [--plugin-opt <name>.<key>=<value> ...]
 ```
 
 ```json
@@ -166,6 +168,9 @@ rdk <document directory> --plugin <plugin directory> [--plugin-opt <name>.<key>=
   "server": "./server.js",
   "client": "./client.js",
   "exposure": "local",
+  "options": {
+    "status": { "required": true, "description": "the status file the Claude Code dock writes" }
+  },
   "contributes": {
     "views": [
       { "id": "claude.session", "container": "dock", "title": "Claude", "order": 10 }
@@ -189,6 +194,7 @@ rdk <document directory> --plugin <plugin directory> [--plugin-opt <name>.<key>=
 | client | no | ES module of the page half, relative to the plugin directory |
 | exposure | no | local (default) or network. See section 13 |
 | experimental | no | List of experimental feature names the plugin wants to use (section 12) |
+| options | no | The options the plugin reads, by name (1 to 64 of A-Z a-z 0-9 _ . -): each { required, description }. A plugin missing a required option is left out of that run with a one-line note on stderr, which is not an error |
 | contributes.views | no | Each element: id (\<name\>.\<local-name\>), container (a name matching ^[a-z][a-z0-9-]{0,31}$), title (1 to 40 characters), order (number, default 100) |
 | contributes.commands | no | Each element: id (\<name\>.\<local-name\>), title |
 
@@ -196,7 +202,7 @@ The \<local-name\> part of an id consists of letters, digits, dots and hyphens, 
 
 Unknown keys at the top level of the manifest, unknown contributions in contributes, and containers whose name is well formed but which Reviewdesk does not have yet all produce only a warning on stderr: unknown keys and contributions are ignored, and views of an unknown container are hidden like views of a placeholder container. This way a plugin written for a later Reviewdesk that declares an extra contribution or a new container, in the spirit of an additive change, still loads on Reviewdesk version 1. This rule must exist from version 1, because a validator that has been released cannot be changed retroactively. supports() only protects members of api and ctx; for the manifest, the warning is what tells the plugin author they made a typo.
 
---plugin-opt passes options to a specific plugin, which the server half reads through api.options. Values are strings. The Claude plugin uses it to receive the path of the status file written by the host (section 14).
+A plugin's options come from two places: the ones kept in the plugin file (rdk plugin set), and --plugin-opt for one run, which wins over a kept option of the same key and applies only to a plugin that is installed and enabled. The server half reads them through api.options. Values are strings. The Claude plugin declares status as a required option and receives through --plugin-opt the path of the status file written by the host (section 14), so a user who opens Reviewdesk by hand gets no Claude tab.
 
 Why the manifest is a separate JSON file rather than an export of the module:
 
@@ -218,7 +224,7 @@ export async function deactivate() { ... }    // optional
 | Member | Meaning |
 |---|---|
 | api.manifest | The validated manifest, read-only |
-| api.options | Object of strings from this plugin's --plugin-opt flags |
+| api.options | Object of strings: the options kept for this plugin in the plugin file, overridden by this run's --plugin-opt flags |
 | api.app | { version, root, readOnly, mount, supports(feature) }: Reviewdesk version, absolute root, the --read-only flag, --prefix, feature detection |
 | api.subscriptions | Array for the plugin to push Disposables into; Reviewdesk removes them in reverse order on shutdown |
 | api.routes.register({ method, path, payload, writes, handler }) | Registers a route under \<mount\>/api/plugin/\<name\>/\<path\>. method is GET or POST. path matches ^[a-z0-9-]{1,32}$. payload (default false): the request content goes to an agent or a command (section 13). writes (default true, only meaningful for POST): false declares that the route writes no Reviewdesk file, so it still runs under --read-only. Returns a Disposable |
@@ -326,21 +332,21 @@ Content in a view that renders wrongly, breaks layout or looks bad is the plugin
 
 ### Server: loading plugins
 
-Reviewdesk goes through each --plugin in turn. If any plugin is invalid, Reviewdesk refuses to start (exit code 2) and prints the reason to stderr, on a line starting with "plugin \<name\>: ":
+Reviewdesk loads the shipped file type plugins the plugin file does not disable, then every plugin the file enables, in file order. Each goes through the steps below. A plugin that fails one is skipped, with the reason on stderr on a line starting with "plugin \<name\>: " and ending in "; skipped", and Reviewdesk still starts. A plugin named by --require-plugin that fails, or is not enabled, refuses the start instead (exit code 2), with the same line minus "; skipped":
 
 1. Read and validate the manifest against the table in section 7.
 2. Check that apiVersion is in the set Reviewdesk supports, and that the Reviewdesk version satisfies the manifest's reviewdesk condition.
 3. Check file permissions and the exposure conditions (section 13).
 4. Import the server module and call activate(api), waiting at most 10 seconds. During this time the server is not listening yet, so the page never sees a half-loaded plugin.
 
-Reviewdesk stops outright rather than running without the plugin because the host depends on the plugin: a Reviewdesk running without its plugin looks normal but has lost functionality without anyone knowing. It is the host's responsibility to rerun reviewdesk without the plugin if it wants to (section 14 describes how the dock does it).
+Without --require-plugin, one broken plugin must not stop every run in every directory, so it is skipped. A host that depends on a plugin names it with --require-plugin, because a Reviewdesk running without that plugin looks normal but has lost functionality without anyone knowing. It is then the host's responsibility to rerun reviewdesk without the plugin if it wants to (section 14 describes how the dock does it).
 
 When the server closes: Reviewdesk stops accepting connections and cuts open connections (the event stream does not end by itself), and at the same time calls each plugin's deactivate() in reverse order (at most 3 seconds per plugin), then removes api.subscriptions in reverse order. The process exits when both are done, at the latest after 4 seconds when plugins are present (1 second when there are none). If a route is removed while the server is still running, new requests get 404.
 
 ### Server: serving plugins to the page
 
 1. /api/config gains a plugins field: an array of { name, displayName, version, contributes, client }. client is a path relative to the mount (of the form plugin/\<name\>/client.js), and the page builds the URL the same way app.js builds API URLs, so it works correctly under --prefix. If there is no client field, client is null.
-2. /api/config gains a pluginArgs field: the --plugin and --plugin-opt flags of this run, so the offline screen can build the full rerun command.
+2. /api/config gains a pluginArgs field: the --require-plugin, --no-plugins and --plugin-opt flags of this run, so the offline screen can build the full rerun command.
 3. \<mount\>/plugin/\<name\>/\<path\> serves files in the plugin directory, through safeResolve with the plugin directory as the root. Only the extensions .js, .mjs, .css, .json, .svg, .png, .webp; other extensions get 404. .js and .mjs files carry Content-Type text/javascript. A client can import modules next to it with relative paths.
 4. The page's script-src gains the source http://\<host\>\<mount\>/plugin/ when plugins are present, next to the existing /static/ source. 'self' is not added.
 5. Plugin events share the /api/events connection the page already holds, under the event name plugin, each event carrying { plugin, type, data, seq, instance, retained }. seq increases within one server run, and instance is a random string for that run. No extra connection is opened: HTTP/1.1 limits each origin to about 6 connections, and one extra connection per tab would make requests start hanging from the third tab onwards. /api/events also accepts calls without a path, for a page that has no file open yet or has opened a file that failed. A new connection receives the retained events first.
@@ -358,7 +364,7 @@ When the server closes: Reviewdesk stops accepting connections and cuts open con
 
 | Situation | Behaviour |
 |---|---|
-| Two --plugin with the same name | Refuse to start |
+| Two plugins with the same name, or an outside plugin with the name of a shipped one | The later one fails to load: skipped, or the start refused when it is required |
 | A view or command whose id does not start with \<name\>. | Refuse to start |
 | A container with a well-formed name that Reviewdesk does not have yet | The view is not shown, warning on stderr (section 7) |
 | A view declared for a placeholder container | Not shown, no error |
@@ -367,7 +373,7 @@ When the server closes: Reviewdesk stops accepting connections and cuts open con
 | registerProvider or commands.register with an id not in the manifest | Throws |
 | Registering the same id a second time while the first has not been disposed | Throws |
 | routes.register with a duplicate method and path | Throws |
-| routes.register with payload true when the conditions of section 13 are not met | Throws, so activate fails and Reviewdesk refuses to start |
+| routes.register with payload true when the conditions of section 13 are not met | Throws, so activate fails and the plugin fails to load |
 | commands.execute with an unregistered id, or one belonging to a plugin in error | Rejects with an Error whose name is CommandNotFound |
 | commands.execute when the command already has a handler | Runs immediately, even inside the activate of its own owning plugin. If it waited for activate to finish, a plugin calling its own command in activate would wait for itself until the 5-second timeout |
 | commands.execute when the command has no handler yet and its owning plugin has not finished activating | Waits for activate to finish, then looks up the handler again; if there is still none, or that plugin is in error, rejects as in the row above |
@@ -395,7 +401,7 @@ When the server closes: Reviewdesk stops accepting connections and cuts open con
 3. Additive features have fixed names and are detected with supports(name) on both api.app and ctx.app. A plugin that uses an additive feature must detect it first; Reviewdesk does not guarantee that members not detected are present. Version 1 returns true for: container:dock, document.save, document.open, document.selection, document.isComposing, ui.toast. Placeholders: container:right-pane, container:left-pane, decorations:tree, menus, keybindings, palette.
 4. Experimental features have names starting with "experimental.". A plugin must declare that name in the experimental field of its manifest before it can use it. Experimental features may change in any version without increasing apiVersion.
 5. Reserved names: event types starting with "app.", view and command ids without the plugin's \<name\>. prefix, a plugin named "reviewdesk".
-6. The host checks before passing --plugin with the command rdk --plugin-api, which prints one JSON line { apiVersions, features }. An old reviewdesk without this command exits non-zero, and the host treats it as not supporting plugins. --help lists --plugin with a warning: plugins run with the full privileges of reviewdesk.
+6. The host checks before passing --require-plugin with the command rdk --plugin-api, which prints one JSON line { apiVersions, features }. An old reviewdesk without this command exits non-zero, and the host treats it as not supporting plugins. rdk plugin help, and the summary add and enable print, warn that plugins run with the full privileges of reviewdesk.
 
 ## 13. Security
 
@@ -426,8 +432,10 @@ In this document, loopback means --host is 127.0.0.1, ::1 or localhost.
 3. On Linux and macOS, the manifest, every file the plugin points to, and every directory from the plugin directory up to / must:
    - be owned by the user running reviewdesk or by root;
    - not be writable by others;
-   - not be writable by the group, unless that group is the user's private group: the gid equals the process's primary gid and the uid, the group name equals the user name, /etc/group lists no other members, and no other account in /etc/passwd has that gid as its primary group (primary gids live in /etc/passwd, and /etc/group does not list those users). Ubuntu defaults to umask 0002 with a private group per user, so the ~/.claude directory has mode 775; blocking every group write bit would block the dock's own plugin. A group not present in /etc/group (coming from LDAP, sss) is not trusted.
+   - not be writable by the group, unless that group is the user's private group: the gid equals the process's primary gid and the uid, the group name equals the user name, /etc/group lists no other members, and no other account in /etc/passwd has that gid as its primary group (primary gids live in /etc/passwd, and /etc/group does not list those users). Ubuntu defaults to umask 0002 with a private group per user, so folders in the user's home have mode 775; blocking every group write bit would block every plugin kept there. A group not present in /etc/group (coming from LDAP, sss) is not trusted.
    - A directory owned by root that is world-writable but has the sticky bit (like /tmp) is accepted: the sticky bit prevents others from renaming or deleting entries they do not own.
+4. The plugin file itself and every directory above it follow the same ownership rules; otherwise no plugin is loaded from it. A plugin of the package (source builtin:\<name\>) is trusted as the package is, so its folder skips the permission walk, wherever npm put it; it still may not contain the root or sit inside it.
+5. The configuration directory is never read or written over HTTP, even when the root holds it.
    - The walk up to / runs on the realpath of the plugin directory, so a symlinked directory is checked where it actually lives. Inside the plugin directory, every file and subdirectory is checked with lstat, and symlinks are rejected, because what they point to could be anywhere.
 4. POSIX ACLs are not checked. Anyone granted write access by ACL on a parent directory of the plugin can replace the plugin. This limitation is acknowledged, not hidden.
 5. Windows skips condition 3.
@@ -478,9 +486,9 @@ Remaining risk: a document can still use ordinary HTML and style= within its fra
 ### Where it lives and how the host loads it
 
 1. The dock runs reviewdesk with a REVIEWDESK_TOKEN fixed for the whole session (already in the code), so rerunning reviewdesk does not make the page lose access and does not make the dock lose contact with the page.
-2. The plugin lives in the dock mod, in the directory reviewdesk-plugin/ containing reviewdesk-plugin.json, server.js, client.js. The dock finds the mod directory through the engine's $.plugin.root.
-3. Before spawning reviewdesk, the dock runs rdk --plugin-api. If apiVersion 1 is in the result, it passes --plugin \<directory\> --plugin-opt claude.status=\<status file path\>. If not, it runs as it does today, with only the send button in the CLI, and the MDV tab notes that this reviewdesk does not have plugins yet.
-4. Reviewdesk stops before printing the link, with a stderr line starting with "plugin claude: ": the dock reruns reviewdesk without --plugin, on the same port, and shows the reason in the MDV tab. The user loses the buttons on the web but not Reviewdesk. Reloading reviewdesk in the MDV tab rechecks --plugin-api and retries the plugin.
+2. The plugin ships in the reviewdesk package, in plugins/claude, so it always matches the reviewdesk that loads it. It is not a file type plugin, so the user enables it once with rdk plugin enable claude; the dock never edits the plugin file itself.
+3. Before spawning reviewdesk, the dock runs rdk --plugin-api. If apiVersion 1 is in the result, it passes --require-plugin claude --plugin-opt claude.status=\<status file path\>. If not, it runs as it does today, with only the send button in the CLI, and the RDK tab notes that this reviewdesk does not have plugins yet.
+4. Reviewdesk stops before printing the link, with a stderr line starting with "plugin claude: ", for instance "plugin claude: not enabled; run rdk plugin enable claude": the dock reruns reviewdesk without --require-plugin and --plugin-opt, on the same port, and shows the reason in the RDK tab. The user loses the buttons on the web but not Reviewdesk. Reloading reviewdesk in the RDK tab rechecks --plugin-api and retries the plugin.
 
 ### Session states and the source of each state
 
@@ -566,7 +574,7 @@ The dock sends only comment lines that are not in the .orig original, compared a
 
 | Part | Version 1 | Later |
 |---|---|---|
-| Manifest, --plugin-opt, --plugin-api, load checks, file permissions, exposure | Yes | |
+| Manifest, plugin file and rdk plugin command, --require-plugin, --plugin-opt, --plugin-api, load checks, file permissions, exposure | Yes | |
 | Server interface (section 8) | Complete | |
 | dock container, UX of section 6, keyboard handler fix for shadow DOM | Yes | |
 | ctx: views, commands (register, execute), document, server, ui.toast, storage, theme | Yes | |
@@ -580,12 +588,12 @@ Build order for version 1; all three steps already have code and tests:
 
 1. Server core: manifest, --plugin-api, --plugin-opt, load checks, routes, events sharing /api/events, host.notify, serving plugin files, script-src adding /plugin/. After this step the dock can call the plugin with curl.
 2. Page: dock container, ctx, toast, tokens, stylesheet, keyboard handler fix, error catching, rereading config on reconnect. Tested with the sample plugin.
-3. Claude plugin and the dock side: checking --plugin-api, rerunning without the plugin when reviewdesk refuses, reading stdout line by line, the processing queue, a status file with a heartbeat, the busy lock, abort, waiting for the submit result.
+3. Claude plugin and the dock side: checking --plugin-api, requiring the plugin, rerunning without it when reviewdesk refuses, reading stdout line by line, the processing queue, a status file with a heartbeat, the busy lock, abort, waiting for the submit result.
 
 ## 16. Testing and tools for plugin authors
 
 1. The repo has examples/plugins/hello: a manifest, a server with one route and one retained event, a client with one view in the dock and one command. It is both an example for plugin authors and a test fixture.
-2. createApp also accepts plugins (an array of { dir, options }), and so does the e2e launch helper.
+2. loadPlugins takes plugin folders directly (an array of { dir, options, required }), and so does the e2e launch helper, so a test loads a plugin without writing a plugin file. The CLI and rdk plugin tests point REVIEWDESK_CONFIG_DIR at a temporary directory and never touch the real plugin file.
 3. Server tests (node:test, using http.request for the locks because fetch drops the Origin header):
    - every row of the edge case table in section 11 that has a server side;
    - every invalid loading condition makes Reviewdesk refuse, including file permissions under umask 0002 with a private group (must load) and a group with other members (must refuse);
@@ -595,7 +603,8 @@ Build order for version 1; all three steps already have code and tests:
    - host.notify prints exactly one line when data contains newline characters;
    - retained events are replayed to new connections;
    - serving plugin files does not leave the plugin directory; script-src has /plugin/ and does not have 'self';
-   - rdk --plugin-api prints the correct JSON.
+   - rdk --plugin-api prints the correct JSON;
+   - the plugin file: every rdk plugin command, an unknown format version and a file others can write load no plugin, a broken entry is refused naming it, the configuration directory is never served or written over HTTP.
 4. Browser tests (Playwright):
    - no plugins means no dock; tabs appear from the manifest before the client finishes loading;
    - lazy resolve and resolveEarly; the page-side edge case table;
@@ -610,7 +619,7 @@ Build order for version 1; all three steps already have code and tests:
    - prompts are rejected when busy, including while waiting; background agents do not make it busy;
    - when the submit is dropped, the comments stay in the file and the request's result in requests is dropped;
    - stop calls abort with the correct turnId;
-   - when reviewdesk exits with code 2 because of the plugin, the dock reruns it without --plugin.
+   - when reviewdesk exits with code 2 because of the plugin, the dock reruns it without --require-plugin and --plugin-opt.
 
 ## 17. Open questions
 

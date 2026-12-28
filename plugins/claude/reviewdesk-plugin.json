@@ -7,6 +7,9 @@
   "server": "./server.js",
   "client": "./client.js",
   "exposure": "local",
+  "options": {
+    "status": { "required": true, "description": "the status file the Claude Code dock writes; the dock passes it with --plugin-opt" }
+  },
   "contributes": {
     "views": [{ "id": "claude.session", "container": "dock", "title": "Claude", "order": 10 }],
     "commands": [

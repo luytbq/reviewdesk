@@ -33,6 +33,7 @@ const EXPERIMENTAL = [];
 const CONTAINERS = new Set(['dock']);
 
 export const MANIFEST = 'reviewdesk-plugin.json';
+export const BUILTIN = 'builtin:';
 
 const NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
@@ -40,13 +41,14 @@ const ROUTE_RE = /^[a-z0-9-]{1,32}$/;
 const EVENT_TYPE_RE = /^[a-z][a-z0-9.-]{0,63}$/;
 const MODULE_EXT = new Set(['.js', '.mjs']);
 const KNOWN_KEYS = new Set([
-  'name', 'displayName', 'version', 'apiVersion', 'reviewdesk', 'server', 'client', 'exposure', 'experimental', 'contributes',
+  'name', 'displayName', 'version', 'apiVersion', 'reviewdesk', 'server', 'client', 'exposure', 'experimental', 'options', 'contributes',
 ]);
+export const OPTION_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const KNOWN_CONTRIBUTES = new Set(['views', 'commands', 'fileTypes']);
 const EXTENSION_RE = /^(\.[a-z0-9_-]+)+$/;
 
 /** The plugins that come with the package. */
-const SHIPPED_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'plugins');
+export const SHIPPED_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'plugins');
 
 export const ROUTE_BODY_LIMIT = 64 * 1024;
 const ACTIVATE_MS = 10_000;
@@ -148,6 +150,16 @@ export function validateManifest(raw, { appVersion, warn = () => {} }) {
     fail('displayName must be a non-empty string');
   }
 
+  const options = [];
+  if (raw.options !== undefined && !isPlainObject(raw.options)) fail('options must be an object of option names');
+  for (const [key, spec] of Object.entries(raw.options ?? {})) {
+    if (!OPTION_KEY_RE.test(key)) fail(`option ${JSON.stringify(key)} must be 1 to 64 of A-Z a-z 0-9 _ . -`);
+    if (!isPlainObject(spec)) fail(`option ${key} must be an object`);
+    if (spec.required !== undefined && typeof spec.required !== 'boolean') fail(`option ${key}: required must be true or false`);
+    if (spec.description !== undefined && typeof spec.description !== 'string') fail(`option ${key}: description must be a string`);
+    options.push({ key, required: spec.required === true, description: spec.description ?? '' });
+  }
+
   const contributes = raw.contributes ?? {};
   if (!isPlainObject(contributes)) fail('contributes must be an object');
   for (const key of Object.keys(contributes)) {
@@ -220,6 +232,7 @@ export function validateManifest(raw, { appVersion, warn = () => {} }) {
     client: raw.client ?? null,
     exposure,
     experimental,
+    options,
     contributes: { views, commands, fileTypes },
   };
 }
@@ -275,6 +288,16 @@ function checkMode(stat, abs, id) {
   if (stat.mode & 0o020 && stat.gid !== id.privateGid) throw new Error(`${abs} is writable by group ${stat.gid}`);
 }
 
+/** realPath and every folder above it, up to /, by the ownership rules of checkMode. */
+export async function checkOwnershipUp(realPath) {
+  const id = await readIdentity();
+  for (let cur = realPath; ; cur = path.dirname(cur)) {
+    checkMode(await fsp.stat(cur), cur, id);
+    if (path.dirname(cur) === cur) break;
+  }
+  return id;
+}
+
 /**
  * Every folder from the plugin up to /, and everything inside the plugin. The
  * walk up runs on the realpath, so a symlinked folder is judged where it
@@ -282,11 +305,7 @@ function checkMode(stat, abs, id) {
  * could be anywhere.
  */
 export async function checkPluginFiles(realDir) {
-  const id = await readIdentity();
-  for (let cur = realDir; ; cur = path.dirname(cur)) {
-    checkMode(await fsp.stat(cur), cur, id);
-    if (path.dirname(cur) === cur) break;
-  }
+  const id = await checkOwnershipUp(realDir);
   let seen = 0;
   const walk = async (dir) => {
     for (const entry of await fsp.readdir(dir)) {
@@ -360,9 +379,11 @@ export class PluginHost {
   plugins = [];
   /** The file type plugins that come with the package, loaded on every start. */
   shipped = [];
+  /** Plugins that were not required and failed to load: { name, error }. */
+  skipped = [];
   fileTypes = new FileTypeRegistry();
   hub = new EventHub();
-  /** The --plugin and --plugin-opt flags, so the offline screen can print the whole command. */
+  /** The plugin flags of this run, so the offline screen can print the whole command. */
   args = [];
 
   /** What /api/config tells the page. */
@@ -417,9 +438,9 @@ export class PluginHost {
 
 const toUrlPath = (rel) => rel.replace(/^\.\//, '').split(/[\\/]/).map(encodeURIComponent).join('/');
 
-/** Folders of the shipped plugins that declare a file type, in name order. */
-async function shippedFileTypeDirs() {
-  const dirs = [];
+/** Every plugin that comes with the package, in name order: { name, dir, isFileType }. */
+export async function listShipped() {
+  const found = [];
   for (const entry of (await fsp.readdir(SHIPPED_DIR, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1))) {
     if (!entry.isDirectory()) continue;
     const dir = path.join(SHIPPED_DIR, entry.name);
@@ -430,19 +451,78 @@ async function shippedFileTypeDirs() {
       if (err.code === 'ENOENT') continue;
       throw new PluginLoadError(entry.name, `cannot read ${MANIFEST}: ${err.message}`);
     }
-    if (raw.contributes?.fileTypes) dirs.push(dir);
+    found.push({ name: typeof raw.name === 'string' ? raw.name : entry.name, dir, isFileType: Boolean(raw.contributes?.fileTypes) });
   }
-  return dirs;
+  return found;
 }
 
 /**
- * Load the shipped file type plugins, then every --plugin in order, refusing
- * the whole start on the first problem: a host relies on its plugin, and a
- * reviewdesk that silently ran without it would look fine and do nothing.
- * Activation runs before the server listens, so no page ever sees a plugin half
- * started.
+ * What can be known about a plugin folder without running any of its code:
+ * the folder, the manifest, the file permissions and that its modules exist.
+ * Throws PluginLoadError naming the plugin.
+ */
+export async function inspectPlugin(dir, { appVersion, warn = () => {}, checkPermissions = process.platform !== 'win32', isShipped = false }) {
+  let realDir;
+  try {
+    realDir = await fsp.realpath(path.resolve(dir));
+  } catch {
+    throw new PluginLoadError(path.basename(dir), `no such folder: ${dir}`);
+  }
+  const label = path.basename(realDir);
+  let raw;
+  try {
+    raw = JSON.parse(await fsp.readFile(path.join(realDir, MANIFEST), 'utf8'));
+  } catch (err) {
+    throw new PluginLoadError(label, err.code === 'ENOENT' ? `no ${MANIFEST} in ${realDir}` : `${MANIFEST} is not valid JSON`);
+  }
+  let manifest;
+  try {
+    manifest = validateManifest(raw, { appVersion, warn: (message) => warn(typeof raw?.name === 'string' ? raw.name : label, message) });
+  } catch (err) {
+    if (err instanceof PluginLoadError) throw err;
+    throw new PluginLoadError(label, err.message);
+  }
+  const fail = (message) => {
+    throw new PluginLoadError(manifest.name, message);
+  };
+  if (checkPermissions && !isShipped) {
+    try {
+      await checkPluginFiles(realDir);
+    } catch (err) {
+      fail(err.message);
+    }
+  }
+  const modules = {};
+  for (const key of ['server', 'client']) {
+    if (!manifest[key]) continue;
+    try {
+      modules[key] = await safeResolve(realDir, manifest[key].replace(/^\.\//, ''));
+    } catch {
+      fail(`${key} must stay inside the plugin folder`);
+    }
+    if (!fs.existsSync(modules[key])) fail(`${key} module ${manifest[key]} does not exist`);
+  }
+  return { realDir, manifest, modules };
+}
+
+/** The required options a plugin declares that `given` lacks. */
+export const missingOptions = (manifest, given) => manifest.options.filter((o) => o.required && !Object.hasOwn(given, o.key)).map((o) => o.key);
+
+/**
+ * Load the shipped file type plugins, then every spec in order. Activation
+ * runs before the server listens, so no page ever sees a plugin half started.
  *
- * specs: [{ dir, options }]. options maps plugin name to { key: value }.
+ * A spec marked required refuses the whole start on its first problem: a host
+ * relies on its plugin, and a reviewdesk that silently ran without it would
+ * look fine and do nothing. Any other spec that fails is skipped with its
+ * reason on stderr, so one broken plugin does not stop every run. A spec that
+ * lacks a required option is left out with a note, which is no failure: the
+ * Claude plugin stays enabled and runs only when its host passes the status file.
+ *
+ * specs: [{ dir, options, required, packaged }], required true when not given;
+ * packaged marks a plugin of the package that is not a file type, such as claude.
+ * options maps plugin name to { key: value }, on top of each spec's own.
+ * disabledShipped names shipped file type plugins the user turned off.
  */
 export async function loadPlugins(specs, {
   root,
@@ -453,6 +533,7 @@ export async function loadPlugins(specs, {
   readOnly = false,
   mount = '',
   options = {},
+  disabledShipped = [],
   notify = (line) => stdoutWrite(line),
   stderr = (line) => process.stderr.write(line),
   checkPermissions = process.platform !== 'win32',
@@ -461,86 +542,80 @@ export async function loadPlugins(specs, {
   const pluginHost = new PluginHost();
   const loopback = LOOPBACK.has(host) && allowHosts.length === 0;
   const hasPassword = password !== null && password !== undefined;
+  const shippedNames = new Set((await listShipped()).map((s) => s.name));
 
-  const shippedSpecs = (await shippedFileTypeDirs()).map((dir) => ({ dir, shipped: true }));
-  for (const { dir, shipped = false } of [...shippedSpecs, ...specs.map(({ dir }) => ({ dir }))]) {
-    let realDir;
+  const shippedSpecs = (await listShipped())
+    .filter((s) => s.isFileType && !disabledShipped.includes(s.name))
+    .map(({ dir }) => ({ dir, shipped: true, required: true }));
+  for (const spec of [...shippedSpecs, ...specs.map(({ dir, options: own, required = true, packaged = false }) => ({ dir, options: own, required, packaged }))]) {
+    const plugin = { manifest: null, subscriptions: [] };
     try {
-      realDir = await fsp.realpath(path.resolve(dir));
-    } catch {
-      throw new PluginLoadError(path.basename(dir), `no such folder: ${dir}`);
+      if (!(await loadOne(spec, plugin))) continue;
+    } catch (err) {
+      if (spec.required) throw err;
+      disposeAll(plugin);
+      stderr(`${err.message}; skipped\n`);
+      pluginHost.skipped.push({ name: plugin.manifest?.name ?? path.basename(spec.dir), error: err.message });
     }
-    const label = path.basename(realDir);
+  }
+
+  const known = new Set(pluginHost.plugins.map((p) => p.manifest.name));
+  for (const optName of Object.keys(options)) {
+    if (!known.has(optName)) throw new PluginLoadError(optName, '--plugin-opt names a plugin that was not loaded');
+  }
+  return pluginHost;
+
+  /** Fills `plugin` as it goes, so a failure can dispose what activate set up. False: left out for a missing option. */
+  async function loadOne({ dir, shipped = false, options: own = {}, required, packaged = false }, plugin) {
+    const warn = (name, message) => stderr(`plugin ${name}: warning: ${message}\n`);
+    // A plugin of the package is trusted as the package is, wherever npm put it.
+    const { realDir, manifest, modules } = await inspectPlugin(dir, { appVersion, warn, checkPermissions, isShipped: shipped || packaged });
+    const { name } = manifest;
+    plugin.manifest = manifest;
+    const fail = (message) => {
+      throw new PluginLoadError(name, message);
+    };
     // Either way round: a plugin folder holding the served directory would
     // serve the documents' own .js files from /plugin/, which script-src trusts.
     // A shipped file type plugin has nothing served from its folder, and
     // reviewdesk must still open its own repo.
     if (!shipped && (isContained(path, root, realDir) || isContained(path, realDir, root))) {
-      throw new PluginLoadError(label, 'the plugin folder and the directory reviewdesk serves must not contain each other');
+      fail('the plugin folder and the directory reviewdesk serves must not contain each other');
     }
-
-    let raw;
-    try {
-      raw = JSON.parse(await fsp.readFile(path.join(realDir, MANIFEST), 'utf8'));
-    } catch (err) {
-      throw new PluginLoadError(label, err.code === 'ENOENT' ? `no ${MANIFEST} in ${realDir}` : `${MANIFEST} is not valid JSON`);
-    }
-    const warn = (message) => stderr(`plugin ${typeof raw?.name === 'string' ? raw.name : label}: warning: ${message}\n`);
-    let manifest;
-    try {
-      manifest = validateManifest(raw, { appVersion, warn });
-    } catch (err) {
-      if (err instanceof PluginLoadError) throw err;
-      throw new PluginLoadError(label, err.message);
-    }
-    const { name } = manifest;
-    const fail = (message) => {
-      throw new PluginLoadError(name, message);
-    };
     if (pluginHost.shipped.some((p) => p.manifest.name === name)) fail('this name belongs to a plugin shipped with reviewdesk');
-    if (pluginHost.plugins.some((p) => p.manifest.name === name)) fail('two --plugin folders share this name');
-    if (!shipped && manifest.contributes.fileTypes.length > 0) {
-      warn('file types are only supported in plugins shipped with reviewdesk, they are ignored');
-      manifest.contributes.fileTypes = [];
+    if (!shipped && shippedNames.has(name) && path.dirname(realDir) !== (await fsp.realpath(SHIPPED_DIR))) {
+      fail('this name belongs to a plugin shipped with reviewdesk');
     }
-
-    if (checkPermissions && !shipped) {
-      try {
-        await checkPluginFiles(realDir);
-      } catch (err) {
-        fail(err.message);
-      }
+    if (pluginHost.plugins.some((p) => p.manifest.name === name)) fail('two plugins share this name');
+    if (!shipped && manifest.contributes.fileTypes.length > 0) {
+      warn(name, 'file types are only supported in plugins shipped with reviewdesk, they are ignored');
+      manifest.contributes.fileTypes = [];
     }
     if (!shipped && manifest.exposure === 'local' && !loopback) {
       fail('exposure is local: reviewdesk must bind 127.0.0.1, ::1 or localhost, without --allow-host');
     }
     if (manifest.exposure === 'network' && !loopback && !hasPassword) fail('exposure is network: start reviewdesk with --password');
 
-    const moduleFile = async (key) => {
-      try {
-        return await safeResolve(realDir, manifest[key].replace(/^\.\//, ''));
-      } catch {
-        return fail(`${key} must stay inside the plugin folder`);
-      }
-    };
-    if (manifest.client) {
-      const abs = await moduleFile('client');
-      if (!fs.existsSync(abs)) fail(`client module ${manifest.client} does not exist`);
+    const given = { ...own, ...(options[name] ?? {}) };
+    const missing = missingOptions(manifest, given);
+    if (missing.length > 0) {
+      const flags = missing.map((key) => `--plugin-opt ${name}.${key}=...`).join(' ');
+      if (required) fail(`needs option ${missing.join(', ')} (${flags})`);
+      stderr(`plugin ${name}: not loaded, needs option ${missing.join(', ')} (${flags})\n`);
+      return false;
     }
 
-    const plugin = {
-      manifest,
+    Object.assign(plugin, {
       dir,
       realDir,
       routes: new Map(),
-      subscriptions: [],
       module: null,
       log: {
         info: (...a) => stderr(`plugin ${name}: ${a.join(' ')}\n`),
         warn: (...a) => stderr(`plugin ${name}: warning: ${a.join(' ')}\n`),
         error: (...a) => stderr(`plugin ${name}: error: ${a.join(' ')}\n`),
       },
-    };
+    });
 
     const supports = (feature) =>
       feature.startsWith('experimental.')
@@ -549,7 +624,7 @@ export async function loadPlugins(specs, {
 
     const api = Object.freeze({
       manifest: Object.freeze(structuredClone(manifest)),
-      options: Object.freeze({ ...(options[name] ?? {}) }),
+      options: Object.freeze({ ...given }),
       app: Object.freeze({ version: appVersion, apiVersion: manifest.apiVersion, root, readOnly, mount, supports }),
       subscriptions: plugin.subscriptions,
       routes: Object.freeze({
@@ -606,9 +681,8 @@ export async function loadPlugins(specs, {
     });
 
     if (manifest.server) {
-      const abs = await moduleFile('server');
       try {
-        plugin.module = await import(pathToFileURL(abs).href);
+        plugin.module = await import(pathToFileURL(modules.server).href);
       } catch (err) {
         fail(`cannot import ${manifest.server}: ${err.message}`);
       }
@@ -624,13 +698,19 @@ export async function loadPlugins(specs, {
       pluginHost.fileTypes.add(type);
     }
     (shipped ? pluginHost.shipped : pluginHost.plugins).push(plugin);
+    return true;
   }
+}
 
-  const known = new Set(pluginHost.plugins.map((p) => p.manifest.name));
-  for (const optName of Object.keys(options)) {
-    if (!known.has(optName)) throw new PluginLoadError(optName, '--plugin-opt names a plugin that was not loaded');
+function disposeAll(plugin) {
+  for (const sub of [...plugin.subscriptions].reverse()) {
+    try {
+      sub?.dispose?.();
+    } catch {
+      // a plugin being skipped has nothing left to report to
+    }
   }
-  return pluginHost;
+  plugin.subscriptions.length = 0;
 }
 
 /** --plugin-opt claude.status=/path: name, key, value. Throws on a malformed one. */

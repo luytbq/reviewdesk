@@ -80,7 +80,7 @@ const state = {
   viewVersion: null, // content hash of the document as rendered
   commentWrite: null, // path of a comment being written; its change event is ours
   commentMissed: false, // a change arrived during that write and was not shown
-  pluginArgs: [], // the --plugin flags, for the command the offline screen prints
+  pluginArgs: [], // the plugin flags of this run, for the command the offline screen prints
 };
 
 let expanded = new Set();

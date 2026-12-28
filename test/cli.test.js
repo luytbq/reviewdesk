@@ -9,13 +9,17 @@ import { fileURLToPath } from 'node:url';
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'reviewdesk.js');
 
+// No run reads or writes the real plugin list: one empty configuration
+// directory for the file, which a test that installs a plugin replaces.
+const EMPTY_CONFIG = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-config-'));
+
 function run(args, { waitFor, timeout = 8000, env = {} } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [CLI, ...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
       // Make sure a stray BROWSER never launches anything during tests, and that
       // no run reaches out to the npm registry.
-      env: { ...process.env, BROWSER: '', REVIEWDESK_NO_UPDATE_CHECK: '1', ...env },
+      env: { ...process.env, BROWSER: '', REVIEWDESK_NO_UPDATE_CHECK: '1', REVIEWDESK_CONFIG_DIR: EMPTY_CONFIG, ...env },
     });
 
     let stdout = '';
@@ -58,7 +62,7 @@ test('--version and -v print the package version and exit without serving', asyn
 test('--help exits cleanly and documents the flags', async () => {
   const { stdout, code } = await run(['--help']);
   assert.equal(code, 0);
-  for (const flag of ['--port', '--host', '--allow-host', '--prefix', '--serve-all', '--password', '--no-token', '--no-open', '--plugin', '--plugin-opt', '--plugin-api']) {
+  for (const flag of ['--port', '--host', '--allow-host', '--prefix', '--serve-all', '--password', '--no-token', '--no-open', '--require-plugin', '--no-plugins', '--plugin-opt', '--plugin-api', 'rdk plugin']) {
     assert.ok(stdout.includes(flag), `help should mention ${flag}`);
   }
 });
@@ -245,37 +249,106 @@ async function pluginFolder(t, server) {
   return dir;
 }
 
-test('a plugin that cannot load stops reviewdesk with exit code 2 and a line naming it', async (t) => {
+/** A configuration directory of its own, with the plugin in `dir` installed through rdk plugin add. */
+async function installed(t, dir) {
+  const config = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-config-'));
+  t.after(() => fs.rm(config, { recursive: true, force: true }));
+  const env = { REVIEWDESK_CONFIG_DIR: config };
+  const { code, stderr } = await run(['plugin', 'add', dir], { env });
+  assert.equal(code, 0, stderr);
+  return env;
+}
+
+test('a required plugin that cannot load stops reviewdesk with exit code 2 and a line naming it', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  const plugin = await pluginFolder(t, 'export async function activate() { throw new Error("no status file"); }');
-  const { code, stderr, stdout } = await run([dir, '--no-open', '--port', '0', '--plugin', plugin]);
+  const env = await installed(t, await pluginFolder(t, 'export async function activate() { throw new Error("no status file"); }'));
+  const { code, stderr, stdout } = await run([dir, '--no-open', '--port', '0', '--require-plugin', 'demo'], { env });
   assert.equal(code, 2);
   assert.match(stderr, /^plugin demo: activate failed: no status file$/m);
   assert.doesNotMatch(stdout, /http:/);
 });
 
+test('an enabled plugin that cannot load is skipped with its reason, and reviewdesk still serves', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const env = await installed(t, await pluginFolder(t, 'export async function activate() { throw new Error("broken"); }'));
+  const { stdout, stderr } = await run([dir, '--no-open', '--port', '0'], { env, waitFor: /http:\/\/127\.0\.0\.1:\d+\// });
+  assert.match(stderr, /^plugin demo: activate failed: broken; skipped$/m);
+  assert.doesNotMatch(stdout, /plugin: demo/);
+});
+
 test('a plugin\'s console.log goes to stderr, so stdout holds only the link and the host lines', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  const plugin = await pluginFolder(
+  const env = await installed(
     t,
-    `export async function activate(api) {
-      console.log('reviewdesk-plugin: {"plugin":"claude","type":"prompt","data":{}}');
-      api.host.notify('ready', { option: api.options.mode });
-    }`,
+    await pluginFolder(
+      t,
+      `export async function activate(api) {
+        console.log('reviewdesk-plugin: {"plugin":"claude","type":"prompt","data":{}}');
+        api.host.notify('ready', { option: api.options.mode });
+      }`,
+    ),
   );
-  const { stdout, stderr } = await run([dir, '--no-open', '--port', '0', '--plugin', plugin, '--plugin-opt', 'demo.mode=x'], {
-    waitFor: /--plugin: demo/,
-  });
+  const { stdout, stderr } = await run([dir, '--no-open', '--port', '0', '--plugin-opt', 'demo.mode=x'], { env, waitFor: /plugin: demo/ });
   assert.match(stderr, /"plugin":"claude"/);
   const hostLines = stdout.split('\n').filter((l) => l.startsWith('reviewdesk-plugin: '));
   assert.deepEqual(hostLines.map((l) => JSON.parse(l.slice('reviewdesk-plugin: '.length))), [{ plugin: 'demo', type: 'ready', data: { option: 'x' } }]);
 });
 
-test('--plugin-opt without --plugin, or a malformed one, is refused before anything starts', async (t) => {
+test('a kept option reaches the plugin, and --plugin-opt overrides it for one run', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  assert.equal((await run([dir, '--no-open', '--plugin-opt', 'demo.a=1'])).code, 2);
+  const env = await installed(t, await pluginFolder(t, `export async function activate(api) { api.host.notify('ready', { ...api.options }); }`));
+  assert.equal((await run(['plugin', 'set', 'demo', 'mode=kept'], { env })).code, 0);
+  assert.equal((await run(['plugin', 'set', 'demo', 'size=2'], { env })).code, 0);
+  const options = async (args) => {
+    const { stdout } = await run([dir, '--no-open', '--port', '0', ...args], { env, waitFor: /"type":"ready"/ });
+    return JSON.parse(stdout.split('\n').find((l) => l.startsWith('reviewdesk-plugin: ')).slice('reviewdesk-plugin: '.length)).data;
+  };
+  assert.deepEqual(await options([]), { mode: 'kept', size: '2' });
+  assert.deepEqual(await options(['--plugin-opt', 'demo.mode=once']), { mode: 'once', size: '2' });
+  assert.equal((await run(['plugin', 'unset', 'demo', 'size'], { env })).code, 0);
+  assert.deepEqual(await options([]), { mode: 'kept' });
+});
+
+test('--require-plugin refuses a plugin that is not enabled or not installed, and names the command that fixes it', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const off = await run([dir, '--no-open', '--port', '0', '--require-plugin', 'claude']);
+  assert.equal(off.code, 2);
+  assert.match(off.stderr, /^plugin claude: not enabled; run rdk plugin enable claude$/m);
+  const none = await run([dir, '--no-open', '--port', '0', '--require-plugin', 'nobody']);
+  assert.equal(none.code, 2);
+  assert.match(none.stderr, /^plugin nobody: not installed; run rdk plugin add <its folder>$/m);
+});
+
+test('the Claude plugin stays out of a run without its status file, and a host that requires it without one is refused', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const config = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-config-'));
+  t.after(() => fs.rm(config, { recursive: true, force: true }));
+  const env = { REVIEWDESK_CONFIG_DIR: config };
+  assert.equal((await run(['plugin', 'enable', 'claude'], { env })).code, 0);
+  const plain = await run([dir, '--no-open', '--port', '0'], { env, waitFor: /http:\/\/127\.0\.0\.1:\d+\// });
+  assert.match(plain.stderr, /^plugin claude: not loaded, needs option status/m);
+  assert.doesNotMatch(plain.stdout, /plugin: claude/);
+  const host = await run([dir, '--no-open', '--port', '0', '--require-plugin', 'claude'], { env });
+  assert.equal(host.code, 2);
+  assert.match(host.stderr, /^plugin claude: needs option status/m);
+  const status = path.join(config, 'status.json');
+  await fs.writeFile(status, '{}');
+  const ok = await run([dir, '--no-open', '--port', '0', '--require-plugin', 'claude', '--plugin-opt', `claude.status=${status}`], { env, waitFor: /plugin: claude/ });
+  assert.match(ok.stdout, /plugin: claude 0\.1\.0 from .*claude/);
+});
+
+test('a malformed --plugin-opt, and the --plugin flag that is gone, are refused before anything starts', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-cli-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
   assert.equal((await run([dir, '--no-open', '--plugin-opt', 'nodot'])).code, 2);
+  const gone = await run([dir, '--no-open', '--plugin', dir]);
+  assert.equal(gone.code, 2);
+  assert.match(gone.stderr, /rdk plugin add <folder>/);
+  assert.equal((await run([dir, '--no-open', '--no-plugins', '--require-plugin', 'claude'])).code, 2);
 });

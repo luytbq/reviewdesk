@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { createAuth, createTokenAuth } from './auth.js';
 import { CommentConflict, CommentStore } from '../comments/store.js';
 import { CommentFileError } from '../shared/comment-file.js';
-import { PathError, safeResolve, toNative, toPosix } from '../workspace/paths.js';
+import { PathError, isContained, safeResolve, toNative, toPosix } from '../workspace/paths.js';
+import { configDir } from '../plugins/config.js';
 import { ROUTE_BODY_LIMIT } from '../plugins/loader.js';
 import { FileTypeRegistry } from '../documents/registry.js';
 import { searchContents } from '../workspace/search.js';
@@ -249,6 +250,8 @@ export function createApp({
   onShutdown = null,
   // A PluginHost from loadPlugins: plugins activate before the server exists.
   plugins = null,
+  // Never read or written over HTTP, even under a root that holds them.
+  blockedDirs = [configDir()],
 }) {
   // The shipped file type plugins do not count: they serve no file and no route.
   const hasPlugins = plugins !== null && plugins.plugins.length > 0;
@@ -260,6 +263,23 @@ export function createApp({
   const mount = normalizePrefix(prefix);
   const comments = new CommentStore(root);
   const relOf = (abs) => toPosix(path.relative(root, abs));
+
+  // The configuration directory holds the plugin list: a page that could write
+  // it would choose the code reviewdesk runs next time. Checked on both the
+  // spelling given and the realpath, since the folder may not exist yet, and
+  // without case where the filesystem usually ignores it.
+  const foldCase = process.platform === 'darwin' || process.platform === 'win32';
+  const norm = (p) => (foldCase ? p.toLowerCase() : p);
+  async function guardPath(relPosix) {
+    const abs = await safeResolve(root, relPosix);
+    for (const dir of blockedDirs) {
+      const real = await fsp.realpath(dir).catch(() => dir);
+      for (const d of new Set([path.resolve(dir), real])) {
+        if (isContained(path, norm(d), norm(abs))) throw new PathError('path is in the configuration directory');
+      }
+    }
+    return abs;
+  }
   const auth = password === null || password === undefined ? null : createAuth({ password, mount });
   const tokenAuth = auth || token === null || token === undefined ? null : createTokenAuth({ token, mount });
 
@@ -286,7 +306,7 @@ export function createApp({
   async function handleFile(res, relPosix) {
     // Containment first, always. Anything that reasons about the path before
     // vetting it is a rule the guard has to be reached through.
-    const abs = await safeResolve(root, relPosix);
+    const abs = await guardPath(relPosix);
     const type = fileTypes.match(relPosix);
     if (!type) return sendText(res, 400, UNCLAIMED);
 
@@ -362,7 +382,7 @@ export function createApp({
       if (typeof rel !== 'string' || typeof quote !== 'string' || typeof version !== 'string' || !Number.isInteger(line) || line < 1) {
         return sendText(res, 400, 'Expected { path, line, quote, version, text }');
       }
-      const abs = await safeResolve(root, rel);
+      const abs = await guardPath(rel);
       const type = fileTypes.match(rel);
       if (!type) return sendText(res, 400, UNCLAIMED);
       if (type.inlineComments) return sendText(res, 400, 'Comments on this file type are written into the file');
@@ -385,7 +405,7 @@ export function createApp({
 
   /** The document exactly as it sits on disk: frontmatter, HTML comments, all of it. */
   async function handleRaw(res, relPosix) {
-    const abs = await safeResolve(root, relPosix);
+    const abs = await guardPath(relPosix);
     const type = fileTypes.match(relPosix);
     if (!type) return sendText(res, 400, UNCLAIMED);
 
@@ -416,7 +436,7 @@ export function createApp({
     if (!originAllowed(req)) return sendText(res, 403, 'Forbidden origin');
     if (!isJson(req)) return sendText(res, 415, 'Expected application/json');
 
-    const abs = await safeResolve(root, relPosix);
+    const abs = await guardPath(relPosix);
     const type = fileTypes.match(relPosix);
     if (!type) return sendText(res, 400, UNCLAIMED);
     if (!type.editable) return sendText(res, 403, 'This file type is read-only');
@@ -468,7 +488,7 @@ export function createApp({
     if (!originAllowed(req)) return sendText(res, 403, 'Forbidden origin');
     if (!isJson(req)) return sendText(res, 415, 'Expected application/json');
 
-    const abs = await safeResolve(root, relPosix);
+    const abs = await guardPath(relPosix);
     if (!fileTypes.match(relPosix)) return sendText(res, 400, UNCLAIMED);
 
     try {
@@ -575,8 +595,8 @@ export function createApp({
     const { from, to, version } = body;
 
     // Containment before anything reasons about either name, as always.
-    const absFrom = await safeResolve(root, from);
-    const vettedTo = await safeResolve(root, to);
+    const absFrom = await guardPath(from);
+    const vettedTo = await guardPath(to);
     if (!fileTypes.match(from) || !fileTypes.match(to)) return sendText(res, 400, UNCLAIMED);
     if (path.dirname(absFrom) !== path.dirname(vettedTo)) {
       return sendText(res, 400, 'Rename stays within its directory');
@@ -610,8 +630,8 @@ export function createApp({
     if (!body) return;
     const { from, to, version } = body;
 
-    const absFrom = await safeResolve(root, from);
-    const vettedTo = await safeResolve(root, to);
+    const absFrom = await guardPath(from);
+    const vettedTo = await guardPath(to);
     if (!fileTypes.match(from) || !fileTypes.match(to)) return sendText(res, 400, UNCLAIMED);
 
     // Same realpath caution as rename: rebuild the destination from the literal
@@ -653,7 +673,7 @@ export function createApp({
     if (!originAllowed(req)) return sendText(res, 403, 'Forbidden origin');
     if (!isJson(req)) return sendText(res, 415, 'Expected application/json');
 
-    const abs = await safeResolve(root, relPosix);
+    const abs = await guardPath(relPosix);
     if (!fileTypes.match(relPosix)) return sendText(res, 400, UNCLAIMED);
 
     try {
@@ -683,7 +703,7 @@ export function createApp({
     if (!originAllowed(req)) return sendText(res, 403, 'Forbidden origin');
     if (!isJson(req)) return sendText(res, 415, 'Expected application/json');
 
-    const abs = await safeResolve(root, relPosix);
+    const abs = await guardPath(relPosix);
 
     try {
       await readBody(req, 4096); // no body yet; drain it anyway
@@ -732,8 +752,8 @@ export function createApp({
       return sendText(res, 400, 'Expected { from, to }');
     }
 
-    const absFrom = await safeResolve(root, from);
-    const vettedTo = await safeResolve(root, to);
+    const absFrom = await guardPath(from);
+    const vettedTo = await guardPath(to);
     if (!fileTypes.match(from) || !fileTypes.match(to)) return sendText(res, 400, UNCLAIMED);
     if (path.dirname(absFrom) !== path.dirname(vettedTo)) {
       return sendText(res, 400, 'Duplicate stays within its directory');
@@ -771,7 +791,7 @@ export function createApp({
   }
 
   async function handleAsset(res, relPosix) {
-    const abs = await safeResolve(root, relPosix);
+    const abs = await guardPath(relPosix);
     // Judged on the file the link lands on as well as the name asked for: a
     // logo.png that is a symlink to a .js would otherwise pass as an image and
     // be served as the script it really is.
@@ -787,7 +807,7 @@ export function createApp({
    * page with no document open; with one it also carries that file's changes.
    */
   async function handleEvents(req, res, relPosix) {
-    const abs = relPosix === null ? null : await safeResolve(root, relPosix);
+    const abs = relPosix === null ? null : await guardPath(relPosix);
 
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',

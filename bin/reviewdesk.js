@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { TOKEN_RE } from '../src/server/auth.js';
 import { resolveRoot } from '../src/workspace/paths.js';
 import { API_VERSIONS, FEATURES, PluginLoadError, loadPlugins, parsePluginOpts } from '../src/plugins/loader.js';
+import { planRun, runPluginCommand } from '../src/plugins/manage.js';
 import { APP_VERSION, createApp, listen, normalizePrefix } from '../src/server/server.js';
 import { createUpdateCheck, updateCheckDisabled } from '../src/server/update.js';
 
@@ -20,8 +21,10 @@ const say = (line = '') => stdoutWrite(`${line}\n`);
 
 const USAGE = `
   rdk [directory] [options]
+  rdk plugin <command>      install, enable and configure plugins (rdk plugin help)
 
   Read and review the markdown and CSV files under a directory in your browser.
+  A directory named plugin is served as rdk ./plugin.
 
   Options
     --port <n>        port to listen on (default 4321; only the default falls back if taken)
@@ -33,9 +36,9 @@ const USAGE = `
     --password <p>    require this password to sign in
     --no-token        serve without the access token in the printed link
     --title <t>       name shown in the browser tab (default reviewdesk)
-    --plugin <dir>    load the plugin in this folder (repeatable). A plugin runs
-                      with every right reviewdesk has: load only code you trust
-    --plugin-opt <name.key=value>  pass an option to a plugin (repeatable)
+    --require-plugin <name>  refuse to start unless this enabled plugin loads (repeatable)
+    --no-plugins      load only the shipped file types, ignoring the plugin list
+    --plugin-opt <name.key=value>  an option for an enabled plugin, this run only (repeatable)
     --plugin-api      print the plugin API versions and features as JSON
     --no-open         do not launch a browser
     -v, --version     print the version
@@ -68,6 +71,12 @@ function openBrowser(url) {
 }
 
 async function main() {
+  // Before parseArgs: the subcommand has flags of its own, such as list --json.
+  if (process.argv[2] === 'plugin') {
+    process.exitCode = await runPluginCommand(process.argv.slice(3), { appVersion: APP_VERSION, stdout: stdoutWrite });
+    return;
+  }
+
   let parsed;
   try {
     parsed = parseArgs({
@@ -82,7 +91,8 @@ async function main() {
         password: { type: 'string' },
         'no-token': { type: 'boolean', default: false },
         title: { type: 'string' },
-        plugin: { type: 'string', multiple: true, default: [] },
+        'require-plugin': { type: 'string', multiple: true, default: [] },
+        'no-plugins': { type: 'boolean', default: false },
         'plugin-opt': { type: 'string', multiple: true, default: [] },
         'plugin-api': { type: 'boolean', default: false },
         // parseArgs has no --no-<flag> support, so the negation is its own option.
@@ -93,7 +103,9 @@ async function main() {
     });
   } catch (err) {
     console.error(err.message);
-    console.error(USAGE);
+    if (/'--plugin'/.test(err.message)) {
+      console.error('Plugins are installed once now: rdk plugin add <folder>, or rdk plugin enable <name> for a shipped one.');
+    } else console.error(USAGE);
     process.exit(2);
   }
 
@@ -180,33 +192,32 @@ async function main() {
     process.exit(1);
   }
 
-  if (values.plugin.length === 0 && values['plugin-opt'].length > 0) {
-    console.error('--plugin-opt without --plugin');
+  const plan = await planRun({ noPlugins: values['no-plugins'], require: values['require-plugin'], cliOptions: pluginOptions });
+  if (plan.fatal) {
+    console.error(plan.fatal);
     process.exit(2);
   }
 
   console.log = console.info = console.debug = (...args) => console.error(...args);
   let plugins;
   try {
-    plugins = await loadPlugins(
-      values.plugin.map((dir) => ({ dir })),
-      {
-        root,
-        appVersion: APP_VERSION,
-        host,
-        allowHosts: values['allow-host'],
-        password: values.password ?? null,
-        readOnly: values['read-only'],
-        mount: prefix,
-        options: pluginOptions,
-      },
-    );
+    plugins = await loadPlugins(plan.specs, {
+      root,
+      appVersion: APP_VERSION,
+      host,
+      allowHosts: values['allow-host'],
+      password: values.password ?? null,
+      readOnly: values['read-only'],
+      mount: prefix,
+      disabledShipped: plan.disabledShipped,
+    });
   } catch (err) {
     console.error(err instanceof PluginLoadError ? err.message : `plugin: ${err?.message ?? err}`);
     process.exit(2);
   }
   plugins.args = [
-    ...values.plugin.flatMap((dir) => ['--plugin', dir]),
+    ...values['require-plugin'].flatMap((name) => ['--require-plugin', name]),
+    ...(values['no-plugins'] ? ['--no-plugins'] : []),
     ...values['plugin-opt'].flatMap((opt) => ['--plugin-opt', opt]),
   ];
 
@@ -250,7 +261,7 @@ async function main() {
   if (values['no-token'] && values.password === undefined) {
     say('  --no-token: anyone who can reach this port, including other users on this machine, can read and write');
   }
-  for (const p of plugins.plugins) say(`  --plugin: ${p.manifest.name} ${p.manifest.version} from ${p.realDir}`);
+  for (const p of plugins.plugins) say(`  plugin: ${p.manifest.name} ${p.manifest.version} from ${p.realDir}`);
 
   if (!values['no-open']) openBrowser(url);
 

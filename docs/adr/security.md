@@ -122,10 +122,11 @@ exposure local (the default): not loaded when Reviewdesk is open to the network.
 
 ### Only the user at the command line decides which plugins load
 
-Status: Proposed
+Status: Accepted
 
-1. The plugin list lives only in the user's global plugin file (plugins.md): no configuration file in the served directory, no environment variable choosing plugins, no route that loads a plugin, no enabling or disabling from the page.
-2. plugins.json has mode 0600. The file and every directory from it up to the root must meet the same ownership conditions as a plugin directory (owned by the user or root, not writable by others, writable by the group only when it is the user's private group). Otherwise no plugin loads, with a clear error.
-3. The configuration directory is blocked from being served or written, like the secret block list, even when the user serves their home directory.
+1. The plugin list lives only in the user's global plugin file (plugins.md): no configuration file in the served directory, no environment variable choosing plugins, no route that loads a plugin, no enabling or disabling from the page. REVIEWDESK_CONFIG_DIR moves the whole configuration directory, which is the user's own choice at their own shell; it does not name plugins.
+2. plugins.json is written with mode 0600, in a directory created with mode 0700. The file and every directory from it up to the root must meet the same ownership conditions as a plugin directory (owned by the user or root, not writable by others, writable by the group only when it is the user's private group). Otherwise no plugin loads from it, with a clear error, and the run goes on with the shipped file type plugins alone; a --require-plugin run refuses to start.
+3. The configuration directory is blocked from being served or written: every path from the network passes safeResolve and then a check against the configuration directory, by its given spelling and its realpath, without case on macOS and Windows. A request inside it gets 403, even when the user serves their home directory. src/server/server.js guardPath; test/fs-ops.test.js pins it.
+4. A plugin of the package (source builtin:\<name\>) is trusted as the package is: its folder skips the file permission walk, as the shipped file type plugins do, since reviewdesk already runs from that install. It still may not contain the served directory or sit inside it.
 
 Why: a configuration file in the served directory would let a cloned repo load its own code. Without blocking the configuration directory, a Reviewdesk page allowed to write JSON files could edit the plugin list.
