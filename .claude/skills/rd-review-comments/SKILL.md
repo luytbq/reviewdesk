@@ -18,6 +18,12 @@ storedComments in server.js runs anchorLine (src/comments/anchor.js) for each co
 
 A new comment is anchored the same way, so a document saved by someone else after the page rendered it still takes the comment when the quote is there. Only a quote that is gone from a changed document is a 409, and the composer keeps the text.
 
+### Locations are the file type's
+
+A comment's location string is "line N" unless its file type registered a locator (api.fileTypes.registerLocator, FileTypeRegistry.locationOf and lineOf): the diff plugin writes "<file> new side line N". The core never parses a location itself; it asks lineOf for the hint, anchors, and asks locationOf for what to write back. Every comment the file route sends carries line, the source line it was anchored to, which is what the page's own search starts from, so app.js needs no knowledge of any type's format.
+
+A remark on the whole file (location "whole file", empty quote, POST with whole: true) is never anchored: renderStoredComments puts it at the top labelled "On the whole file", and its unchanged flag and Show change compare versions. A type that declares comments: "file" (media) refuses any other comment, and the page gives it a "Comment on this file" button and the c key. A binary type's comments record a version without copying the file into snapshots.
+
 ### Handled, accepted, reopened
 
 resolve writes the outcome and the handler's reply, accept removes the comment, reopen clears the status and adds a reply by user ("Reopened" when no reason). A snapshot of the document is written on add and on resolve, named by the full sha256, and looked up by the 8-character version on the comment or reply; one no comment names is deleted after the change that dropped it. GET /api/comments/<id>/change and the comment.unchanged flag both come from passageChange (src/comments/change.js), which diffs the two snapshots with src/shared/line-diff.js and keeps the hunks that touch the comment's lines.
