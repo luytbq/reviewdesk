@@ -94,6 +94,7 @@ export async function searchContents(root, rawQuery, fileTypes) {
       break;
     }
 
+    if (fileTypes.match(rel)?.binary) continue; // an image or a pdf has no lines to show
     const abs = path.join(root, toNative(rel));
     let source;
     try {

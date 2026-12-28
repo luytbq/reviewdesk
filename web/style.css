@@ -1209,6 +1209,29 @@ body > #composer .composer-quote {
   white-space: nowrap;
 }
 
+.rd-comment-whole {
+  margin-bottom: 4px;
+  color: var(--fg-muted);
+}
+
+.rd-remark-bar {
+  margin-bottom: 1em;
+}
+
+.rd-remark-bar button {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-pane);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.rd-remark-bar button:hover {
+  border-color: var(--accent);
+}
+
 .rd-comment-lost {
   margin-bottom: 4px;
   color: var(--fg-muted);

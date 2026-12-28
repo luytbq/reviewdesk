@@ -63,6 +63,7 @@ const state = {
   readOnly: false,
   fileTypes: [{ extensions: ['.md'], names: [] }], // what the plugins open, once /api/config has answered
   editable: true, // whether the open document's file type can be edited
+  docType: null, // the id of the file type that opened the document
   appTitle: 'reviewdesk', // --title, once /api/config has answered
   docTitle: null,
   source: null, // the buffer as last read or written, so dirty is a comparison
@@ -2458,6 +2459,7 @@ async function loadFile(
   state.viewVersion = data.version;
   state.docTitle = data.title;
   state.editable = data.editable;
+  state.docType = data.type ?? null;
   applyTitle();
   refreshModebar();
 
@@ -2465,6 +2467,7 @@ async function loadFile(
   docEl.innerHTML = data.html; // 1. content in
   decorateCodeBlocks(); // 2. before mermaid, while the diagram source still exists
   renderStoredComments(data.comments); // before anything measures: a card has a height
+  addRemarkBar();
   state.headings = data.headings; // each carries its source line, for the jump into edit
   renderOutline(data.headings);
   markActiveFile(rel);
@@ -3161,10 +3164,44 @@ addEventListener('keydown', (event) => {
   if (pluginPage.isFromView(event)) return;
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || !lightboxEl.hidden || !canComment()) return;
   const selected = readSelection();
-  if (!selected) return;
-  event.preventDefault();
-  startComment(selected);
+  if (selected) {
+    event.preventDefault();
+    startComment(selected);
+  } else if (takesFileRemarksOnly()) {
+    event.preventDefault();
+    startRemark();
+  }
 });
+
+/** The open document has no passages to select: an image, a pdf. */
+const takesFileRemarksOnly = () =>
+  state.path !== null && state.fileTypes.find((t) => t.id === state.docType)?.comments === 'file';
+
+const WHOLE_FILE = 'whole file';
+
+/** A remark on the whole open file, with no passage to quote. */
+function startRemark(anchor = docEl) {
+  if (!canComment() || !mayDropDraft()) return;
+  closeComposer();
+  const rel = state.path;
+  openComposer(
+    { rel, quote: 'The whole file', initial: '', send: (text) => ['POST', 'api/comments', { path: rel, whole: true, text }] },
+    anchor.getBoundingClientRect(),
+  );
+}
+
+/** For a document that takes remarks on the whole file only, the way to make one. */
+function addRemarkBar() {
+  if (!takesFileRemarksOnly() || state.readOnly) return;
+  const bar = document.createElement('div');
+  bar.className = 'rd-remark-bar';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Comment on this file';
+  button.addEventListener('click', () => startRemark(button));
+  bar.append(button);
+  docEl.prepend(bar);
+}
 
 /**
  * The comment the selection is on: inside its card, or touching its marked
@@ -3476,11 +3513,22 @@ function renderStoredComments(comments) {
     return range;
   };
 
-  const located = comments.map((comment) => ({ comment, range: locate(comment) }));
+  const located = comments.map((comment) => ({ comment, range: comment.location === WHOLE_FILE ? null : locate(comment) }));
   const lastUnder = new Map(); // block --> the last card row put under it, so cards keep their order
   const cards = [];
   const lost = [];
+  const whole = [];
   for (const { comment, range } of located) {
+    if (comment.location === WHOLE_FILE) {
+      const card = commentCard(comment, false);
+      const label = document.createElement('div');
+      label.className = 'rd-comment-whole';
+      label.textContent = 'On the whole file';
+      card.prepend(label);
+      cards.push(card);
+      whole.push(card);
+      continue;
+    }
     const card = commentCard(comment, range === null);
     cards.push(card);
 
@@ -3506,7 +3554,7 @@ function renderStoredComments(comments) {
     (lastUnder.get(block) ?? block).after(holder);
     lastUnder.set(block, holder);
   }
-  docEl.prepend(...lost);
+  docEl.prepend(...whole, ...lost);
   // The list reads in page order, not in the order the comments were made.
   renderCommentList(cards.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)));
 }

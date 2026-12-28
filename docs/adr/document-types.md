@@ -21,6 +21,8 @@ The declaration is static, in the manifest, so the core knows every type before 
 3. editable: whether the file may be edited. Without it the file is read-only, and the core refuses to save it.
 4. maxBytes: the size limit, never above the core's 5 MB, which is the default.
 5. style: a .css file of the plugin, applied to the document while it shows this type (see below).
+6. binary: the file has no text. The core never reads it for the renderer, which gets the path and the size, so maxBytes does not limit viewing; search skips it, the raw route refuses it, and it cannot be editable. Its version is still the sha256 of its bytes, hashed as a stream.
+7. comments: "text" (the default) takes comments on a selected passage; "file" takes remarks on the whole file only, from a "Comment on this file" button the page puts above the document, or the c key.
 
 The registry in src/documents merges the declarations of every enabled plugin. The tree, search, the document routes and links between documents all ask the registry, and nothing else tests an extension.
 
@@ -115,7 +117,7 @@ Status: Accepted
 
 Why: these are the files Claude produces most, and they need nothing beyond the two dependencies already in use.
 
-markdown, csv, text and diff are built; media is not yet. text also claims .svg, which security.md keeps to its source like .html. Its lines are one block each, so a selection over several lines names its first and last line and the card goes under the last; the line number is a pseudo-element, never copied with the code. Past 1 MiB a file is shown without highlighting, with a note. diff reads git's patches and diff -u output, a hunk's counts deciding where it ends; each file is a section headed by its path (and in the outline), each source line a row with both sides' numbers drawn by css, and the + and - kept as text so a copied selection is still a piece of the diff. A patch is never editable.
+All five are built. media shows an image from /files and a PDF as a link that opens the browser's own viewer in a new tab, since the page's policy forbids frames and objects; /files serves a PDF that a binary type claims without --serve-all, judged on the name asked for and the file it lands on, as it judges images. A comment on an image or a PDF records its version but copies no snapshot of its bytes, and "Marked fixed, but the passage reads the same" compares the versions. text also claims .svg, which security.md keeps to its source like .html. Its lines are one block each, so a selection over several lines names its first and last line and the card goes under the last; the line number is a pseudo-element, never copied with the code. Past 1 MiB a file is shown without highlighting, with a note. diff reads git's patches and diff -u output, a hunk's counts deciding where it ends; each file is a section headed by its path (and in the outline), each source line a row with both sides' numbers drawn by css, and the + and - kept as text so a copied selection is still a piece of the diff. A patch is never editable.
 
 Consequences: docx, xlsx and drawio come later, each as its own file type plugin. A diff between two git revisions comes later through a source plugin.
 

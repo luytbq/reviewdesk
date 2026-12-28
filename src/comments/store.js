@@ -104,7 +104,13 @@ export class CommentStore {
    * made on can be compared with what it became. Resolves to the 8 characters
    * a comment or reply records.
    */
+  /**
+   * content is the document's bytes, or { hash } for an image or a pdf: its
+   * version is recorded and its bytes are not copied, since a comment on it is
+   * on the whole file and nothing ever diffs it.
+   */
   async snapshot(content) {
+    if (typeof content?.hash === 'string') return content.hash.slice(0, 8);
     const hash = createHash('sha256').update(content).digest('hex');
     const abs = await safeResolve(this.#root, `${SNAPSHOTS}/${hash}`);
     try {

@@ -50,6 +50,8 @@ Status: Accepted
 
 For code and text types, content is always escaped. HTML and SVG never become live DOM. An SVG viewed as an image goes through /files with its sandbox CSP.
 
+Built so far: the media plugin does not claim .svg, so an SVG always opens as source. A PDF is served from /files without the sandbox, because Chrome refuses to show a PDF under one, and its viewer runs a PDF's scripts apart from the page; it is opened in a new tab, never framed.
+
 Built so far: the text plugin opens .html and .svg and escapes every byte that highlight.js does not wrap in its own spans, so the html it returns holds no tag of the document's; test/text.test.js and e2e/text.spec.js pin it.
 
 ### Secret files are blocked by default

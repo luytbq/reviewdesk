@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
@@ -15,6 +16,13 @@ import path from 'node:path';
  * null means the file is not there.
  */
 export const versionOf = (buf) => createHash('sha256').update(buf).digest('hex');
+
+/** versionOf without holding the file in memory, for an image or a pdf of any size. */
+export async function streamVersion(abs) {
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(abs)) hash.update(chunk);
+  return hash.digest('hex');
+}
 
 export async function fileVersion(abs) {
   try {

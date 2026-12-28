@@ -11,7 +11,7 @@ rdk <directory>
 
 Or without installing: `npx reviewdesk <directory>`. Needs Node 20 or later.
 
-It opens markdown, CSV, and code and text files (.js, .ts, .py, .go, .java, .sql, .json, .yaml, .html, .svg, .txt, .log, Dockerfile and more, highlighted with line numbers; HTML and SVG are shown as their source, never rendered), and patches (.diff, .patch) by file and hunk, where a comment names the line of the file the patch changes. Each file type is a plugin that ships with the package and is on by default.
+It opens markdown, CSV, and code and text files (.js, .ts, .py, .go, .java, .sql, .json, .yaml, .html, .svg, .txt, .log, Dockerfile and more, highlighted with line numbers; HTML and SVG are shown as their source, never rendered), patches (.diff, .patch) by file and hunk, where a comment names the line of the file the patch changes, and images and PDFs, which take remarks on the whole file. Each file type is a plugin that ships with the package and is on by default.
 
 Files that hold secrets (.env, *.pem, *.key, ssh private keys, credentials files) are never listed, opened or served, whatever plugin claims them, unless you start it with --serve-secrets.
 

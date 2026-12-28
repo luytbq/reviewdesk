@@ -1,0 +1,19 @@
+{
+  "name": "media",
+  "displayName": "Images and PDF",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "server": "./server.js",
+  "contributes": {
+    "fileTypes": [
+      {
+        "id": "media.view",
+        "title": "View",
+        "extensions": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico", ".pdf"],
+        "binary": true,
+        "comments": "file",
+        "style": "./media.css"
+      }
+    ]
+  }
+}

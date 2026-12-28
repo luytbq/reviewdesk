@@ -30,7 +30,7 @@ test('lists markdown and ignores everything else', async (t) => {
     'old.mkd': '# o',
     'legacy.mdown': '# l',
     'script.rs': 'x',
-    'image.png': 'x',
+    'image.tiff': 'x',
   });
   t.after(() => fs.rm(root, { recursive: true, force: true }));
 
@@ -46,7 +46,7 @@ test('prunes directories with no markdown anywhere beneath them', async (t) => {
     'docs/guide.md': '# g',
     'src/index.rs': 'x',
     'src/util/helper.rs': 'x',
-    'assets/logo.png': 'x',
+    'assets/logo.psd': 'x',
     'deep/a/b/c/found.md': '# f',
   });
   t.after(() => fs.rm(root, { recursive: true, force: true }));

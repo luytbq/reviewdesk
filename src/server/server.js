@@ -18,7 +18,7 @@ import { FileTypeRegistry } from '../documents/registry.js';
 import { searchContents } from '../workspace/search.js';
 import { clearTreeCache, getTree } from '../workspace/tree.js';
 import { Watcher } from '../workspace/watcher.js';
-import { applyEol, atomicWrite, detectEol, fileVersion, versionOf } from '../workspace/write.js';
+import { applyEol, atomicWrite, detectEol, fileVersion, streamVersion, versionOf } from '../workspace/write.js';
 
 const WEB_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web');
 
@@ -31,6 +31,7 @@ const MAX_LOGIN_BYTES = 4096;
 const MAX_COMMENT_BYTES = 64 * 1024;
 const COMMENT_ROUTE_RE = /^\/api\/comments\/(c_[0-9a-f]{4,16})(?:\/(resolve|accept|reopen|change))?$/;
 const COMMENT_ACTIONS = new Set(['resolve', 'accept', 'reopen']);
+const WHOLE_FILE = 'whole file';
 const PASSAGE_GONE = 'That passage has changed on disk since. Copy your comment, close this, and select it again.';
 
 /** The document a comment is on cannot be read, so its state cannot be recorded against it. */
@@ -339,6 +340,24 @@ export function createApp({
       return sendText(res, 404, 'Not found');
     }
     if (!stat.isFile()) return sendText(res, 404, 'Not found');
+
+    // The page shows an image or a pdf from /files itself, so its size is no
+    // concern here and its bytes are never read for the renderer.
+    if (type.binary) {
+      const { html, headings, title } = await fileTypes.render(type, { path: relPosix, text: null, size: stat.size });
+      return sendJson(res, 200, {
+        path: relPosix,
+        html,
+        headings,
+        title,
+        hasMermaid: false,
+        type: type.id,
+        editable: false,
+        ...(await storedComments(relOf(abs), null, type)),
+        mtime: stat.mtimeMs,
+        version: await streamVersion(abs),
+      });
+    }
     if (stat.size > type.maxBytes) return sendText(res, 413, 'File too large');
 
     // The version is of the bytes rendered here: the line numbers in the html are
@@ -367,6 +386,10 @@ export function createApp({
     try {
       const list = await comments.list(rel);
       for (const comment of list) {
+        if (comment.location === WHOLE_FILE || text === null) {
+          comment.line = null;
+          continue;
+        }
         // line is the source line the page starts its own search from.
         const hint = fileTypes.lineOf(type, text, comment.location);
         const line = anchorLine(text, { hint, quote: comment.quote });
@@ -379,6 +402,10 @@ export function createApp({
       }
       for (const comment of list) {
         if (comment.status !== 'fixed') continue;
+        if (comment.location === WHOLE_FILE) {
+          comment.unchanged = comment.version === comment.replies.at(-1)?.version;
+          continue;
+        }
         const before = await comments.readSnapshot(comment.version);
         const after = await comments.readSnapshot(comment.replies.at(-1)?.version);
         if (before !== null && after !== null) comment.unchanged = passageChange(before, after, passageOf(type, before, comment)).unchanged;
@@ -430,13 +457,23 @@ export function createApp({
     if (typeof note !== 'string') return sendText(res, 400, 'Expected the note as a string');
 
     let change;
-    if (action === null) {
+    if (action === null && body.whole === true) {
+      const { path: rel } = body;
+      if (!hasText || typeof rel !== 'string') return sendText(res, 400, 'Expected { path, whole: true, text }');
+      const abs = await guardPath(rel);
+      if (!fileTypes.match(rel)) return sendText(res, 400, UNCLAIMED);
+      const content = await documentContent(rel);
+      if (content === null) return sendText(res, 404, 'Not found');
+      change = () => comments.add(relOf(abs), { location: WHOLE_FILE, quote: '', text: body.text, content, author: 'user' });
+    } else if (action === null) {
       const { path: rel, line, quote, version } = body;
       if (!hasText || typeof rel !== 'string' || typeof quote !== 'string' || typeof version !== 'string' || !Number.isInteger(line) || line < 1) {
         return sendText(res, 400, 'Expected { path, line, quote, version, text }');
       }
       const abs = await guardPath(rel);
-      if (!fileTypes.match(rel)) return sendText(res, 400, UNCLAIMED);
+      const type = fileTypes.match(rel);
+      if (!type) return sendText(res, 400, UNCLAIMED);
+      if (type.comments === 'file') return sendText(res, 400, 'This file type takes remarks on the whole file only');
       const content = await fsp.readFile(abs).catch(() => null);
       if (content === null) return sendText(res, 404, 'Not found');
       // The page knows the block; the line the quote itself starts on is what
@@ -479,10 +516,14 @@ export function createApp({
     sendJson(res, action === null ? 201 : 200, comment);
   }
 
-  /** A document's bytes as they are now, or null when it cannot be read. */
+  /**
+   * A document's bytes as they are now, or null when it cannot be read; for an
+   * image or a pdf only its hash, which is all a comment on it records.
+   */
   async function documentContent(rel) {
     try {
-      return await fsp.readFile(await guardPath(rel));
+      const abs = await guardPath(rel);
+      return fileTypes.match(rel)?.binary ? { hash: await streamVersion(abs) } : await fsp.readFile(abs);
     } catch {
       return null;
     }
@@ -504,6 +545,11 @@ export function createApp({
     if (!found) return sendText(res, 404, 'No such comment');
     await guardPath(found.path);
     const { comment } = found;
+    // A remark on the whole file has no passage: the versions say whether the file changed.
+    if (comment.location === WHOLE_FILE) {
+      const last = comment.replies.at(-1)?.version;
+      return sendJson(res, 200, { available: last !== undefined, hunks: [], unchanged: comment.version === last, whole: true });
+    }
     const before = await comments.readSnapshot(comment.version);
     const last = comment.replies.at(-1);
     const after = last ? await comments.readSnapshot(last.version) : (await documentContent(found.path))?.toString('utf8') ?? null;
@@ -516,6 +562,7 @@ export function createApp({
     const abs = await guardPath(relPosix);
     const type = fileTypes.match(relPosix);
     if (!type) return sendText(res, 400, UNCLAIMED);
+    if (type.binary) return sendText(res, 400, 'This file has no text to edit');
 
     let buf;
     try {
@@ -904,8 +951,10 @@ export function createApp({
     // logo.png that is a symlink to a .js would otherwise pass as an image and
     // be served as the script it really is.
     const isImage = IMAGE_EXT.has(path.extname(relPosix).toLowerCase()) && IMAGE_EXT.has(path.extname(abs).toLowerCase());
-    if (!serveAll && !isImage) {
-      return sendText(res, 403, 'Only images are served. Restart with --serve-all to allow every file.');
+    // A pdf a plugin shows is served too, judged the same way on both names.
+    const isPdf = ['.pdf'].includes(path.extname(relPosix).toLowerCase()) && path.extname(abs).toLowerCase() === '.pdf' && fileTypes.match(relPosix)?.binary === true;
+    if (!serveAll && !isImage && !isPdf) {
+      return sendText(res, 403, 'Only images and pdfs are served. Restart with --serve-all to allow every file.');
     }
     await serveStatic(res, abs, 200, assetHeaders(abs));
   }

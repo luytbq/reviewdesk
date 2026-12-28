@@ -15,6 +15,7 @@ Consequences:
 2. Comments no longer travel with the file: sending a .md file to someone does not send its comments.
 3. Comments have to be re-anchored when a document changes, since they no longer move with the text.
 4. Every add or resolve rewrites the whole file, which is negligible at a few hundred comments.
+5. A remark on the whole file (location "whole file", no quote) is taken by every type through POST /api/comments with whole: true. It is never anchored, shows at the top of the document labelled "On the whole file", and its Show change compares versions only.
 
 Security: comments planted in a cloned repo; see security.md, Comments.
 

@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CommentStore } from '../comments/store.js';
 import { FileTypeRegistry, MAX_DOCUMENT_BYTES } from '../documents/registry.js';
 import { isContained, safeResolve } from '../workspace/paths.js';
+import { streamVersion } from '../workspace/write.js';
 
 /**
  * Plugins: a folder with reviewdesk-plugin.json, an optional server module that runs
@@ -218,6 +219,11 @@ export function validateManifest(raw, { appVersion, warn = () => {} }) {
       fail(`file type ${type.id}: names must be a list of file names`);
     }
     if (extensions.length + names.length === 0) fail(`file type ${type.id}: needs an extension or a name`);
+    if (type.binary !== undefined && typeof type.binary !== 'boolean') fail(`file type ${type.id}: binary must be true or false`);
+    if (type.binary === true && type.editable === true) fail(`file type ${type.id}: a binary file type cannot be editable`);
+    if (type.comments !== undefined && type.comments !== 'text' && type.comments !== 'file') {
+      fail(`file type ${type.id}: comments must be "text" or "file"`);
+    }
     if (type.style !== undefined && (typeof type.style !== 'string' || !/^(\.\/)?[^\\]+\.css$/.test(type.style))) {
       fail(`file type ${type.id}: style must be the path of a .css file in the plugin folder`);
     }
@@ -233,6 +239,8 @@ export function validateManifest(raw, { appVersion, warn = () => {} }) {
       editable: type.editable === true,
       maxBytes,
       style: type.style ?? null,
+      binary: type.binary === true,
+      comments: type.comments ?? 'text',
     });
   }
 
@@ -625,7 +633,8 @@ export async function loadPlugins(specs, {
           const found = await store.find(id);
           if (!found) throw new Error(`no comment ${id}`);
           if (!pluginHost.fileTypes.match(found.path)) throw new Error(`no document opens ${found.path}`);
-          const content = await fsp.readFile(await safeResolve(root, found.path));
+          const abs = await safeResolve(root, found.path);
+          const content = pluginHost.fileTypes.match(found.path)?.binary ? { hash: await streamVersion(abs) } : await fsp.readFile(abs);
           return store.resolve(id, { outcome, note: String(note), handler: manifest.name, content });
         },
       }),

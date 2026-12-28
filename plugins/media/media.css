@@ -1,0 +1,24 @@
+.media-view {
+  margin: 0;
+}
+
+.media-view img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  /* a transparent image stays visible on either theme */
+  background: repeating-conic-gradient(var(--rd-bg-pane) 0 25%, var(--rd-bg) 0 50%) 50% / 16px 16px;
+}
+
+.media-view .media-facts {
+  color: var(--rd-fg-muted);
+  text-align: center;
+}
+
+.media-pdf {
+  padding: var(--rd-space-4);
+  border: 1px solid var(--rd-border);
+  border-radius: var(--rd-radius);
+  text-align: center;
+}
