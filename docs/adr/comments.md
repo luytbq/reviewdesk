@@ -66,7 +66,7 @@ Consequences: the parser is line based, touches no DOM, and is shared by the ser
 
 Status: Accepted
 
-When the quote occurs more than once, the occurrence nearest the line hint wins. When the quote is not found, the comment is unanchored and shows in the Comments pane labelled "this passage changed"; it is never deleted. While running, the core updates the line hint to where the comment re-anchored. The version tells whether the document changed since the comment was made, in which case the line hint is no longer trusted.
+When the quote occurs more than once, the occurrence nearest the line hint wins. When the quote is not found, the comment is unanchored and never deleted: its card stands under the block its line hint falls in, showing the quote it had. An open comment is labelled "This passage changed", since somebody else's edit took its passage; a handled one is not, since the edit that handled it is what took the passage, and its quote reads "Was: ...". While running, the core updates the line hint to where the comment re-anchored. The version tells whether the document changed since the comment was made, in which case the line hint is no longer trusted.
 
 Built so far: the server anchors (src/comments/anchor.js) every time it serves a document's comments, and moves the line hint without telling the open pages, since they are being served that document at that moment; under --read-only it moves nothing. The quote is the rendered text, so the search ignores whitespace and the marks * _ ` ~, and a long quote shortened to its two ends around " … " is found by its first end. A new comment is anchored the same way, so a document that changed since the page rendered it still takes a comment whose quote is in it; one whose quote is gone is a 409.
 

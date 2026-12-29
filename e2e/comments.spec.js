@@ -221,6 +221,23 @@ test('a comment whose passage is rewritten on disk stays, labelled as changed', 
   await expect(page.locator('#doc')).toContainText('a sourced claim');
   await expect(cards(page)).toHaveCount(1);
   await expect(cards(page).locator('.rd-comment-lost')).toHaveText('This passage changed: weak claim');
+  // Under the paragraph the passage was in, not at the top of the page.
+  await expect(cards(page).locator('xpath=preceding-sibling::*[1]')).toHaveText('First paragraph with a sourced claim in it.');
+  await expect(page.locator('#comment-list')).toContainText('This passage changed: cite a source');
+});
+
+test('a fixed comment whose passage the fix rewrote stays where the passage was, showing what it quoted', async ({ page }) => {
+  await open(page);
+  await comment(page, 'Second paragraph.', 'say more');
+  const { id } = await onlyComment();
+  await saveOnDisk(root, 'review.md', DOC.replace('Second paragraph.', 'Second paragraph, with more.'));
+  await expect(page.locator('#doc')).toContainText('Second paragraph, with more.');
+  await call('POST', `/api/comments/${id}/resolve`, { outcome: 'fixed' });
+  await expect(cards(page).locator('.rd-comment-state')).toHaveText('Fixed by user');
+
+  await expect(cards(page).locator('.rd-comment-lost')).toHaveText('Was: Second paragraph.');
+  await expect(cards(page).locator('xpath=preceding-sibling::*[1]')).toHaveText('Second paragraph, with more.');
+  await expect(page.locator('#comment-list')).toHaveText('Fixed: say more · Was: Second paragraph.');
 });
 
 test('a comment finds its paragraph again when the file moves underneath it', async ({ page }) => {

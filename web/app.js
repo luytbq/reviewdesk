@@ -3432,7 +3432,9 @@ let storedMarks = []; // what marked becomes for a document whose comments are i
 /**
  * A card for each comment in the comment file, under the block its quote is
  * found in. When the quote occurs more than once, the occurrence nearest the
- * line it was made on wins. One whose quote is gone goes to the top, labelled.
+ * line it was made on wins. One whose quote is gone stands under the block its
+ * line hint falls in, with the quote it had: a handled one lost it to the edit
+ * that handled it, an open one to somebody else's, which is what the label warns of.
  *
  * Matching ignores whitespace, since a quote is collapsed to one line. Text is
  * kept per node, not per character, because a table can hold megabytes of it.
@@ -3474,8 +3476,9 @@ function renderStoredComments(comments) {
     return [nodes[low], offset];
   };
 
-  const locate = ({ quote, location, line }) => {
-    const hint = (Number.isInteger(line) ? line : Number(/^line (\d+)$/.exec(location)?.[1] ?? 1)) - 1;
+  const locate = (comment) => {
+    const { quote } = comment;
+    const hint = lineHintOf(comment);
     const pieces = quote.split(ELLIPSIS).map(squash);
     const [head, tail] = [pieces[0], pieces.at(-1)];
     if (head === '' || tail === '') return null;
@@ -3515,6 +3518,27 @@ function renderStoredComments(comments) {
 
   const located = comments.map((comment) => ({ comment, range: comment.location === WHOLE_FILE ? null : locate(comment) }));
   const lastUnder = new Map(); // block --> the last card row put under it, so cards keep their order
+  const putUnder = (block, card) => {
+    let holder = card;
+    if (block.localName === 'tr') {
+      holder = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = block.cells.length;
+      cell.append(card);
+      holder.append(cell);
+    }
+    (lastUnder.get(block) ?? block).after(holder);
+    lastUnder.set(block, holder);
+  };
+  /** The innermost block that starts at or above a 0-based source line. */
+  const blockAtLine = (line) => {
+    let best = null;
+    for (const el of docEl.querySelectorAll('[data-line]')) {
+      // >= so that, on a tie, the later and therefore deeper element (li over ul) wins
+      if (Number(el.dataset.line) <= line && Number(el.dataset.line) >= Number(best?.dataset.line ?? -1)) best = el;
+    }
+    return best;
+  };
   const cards = [];
   const lost = [];
   const whole = [];
@@ -3535,31 +3559,29 @@ function renderStoredComments(comments) {
     if (range === null) {
       const label = document.createElement('div');
       label.className = 'rd-comment-lost';
-      label.textContent = `${LOST_LABEL}: ${comment.quote}`;
+      label.textContent = `${comment.status ? WAS_LABEL : LOST_LABEL}: ${comment.quote}`;
       card.prepend(label);
-      lost.push(card);
+      const block = blockAtLine(lineHintOf(comment));
+      if (block) putUnder(block, card);
+      else lost.push(card);
       continue;
     }
 
     storedMarks.push({ card, range });
-    const block = range.endContainer.parentElement.closest('[data-line]') ?? docEl.lastElementChild;
-    let holder = card;
-    if (block.localName === 'tr') {
-      holder = document.createElement('tr');
-      const cell = document.createElement('td');
-      cell.colSpan = block.cells.length;
-      cell.append(card);
-      holder.append(cell);
-    }
-    (lastUnder.get(block) ?? block).after(holder);
-    lastUnder.set(block, holder);
+    putUnder(range.endContainer.parentElement.closest('[data-line]') ?? docEl.lastElementChild, card);
   }
   docEl.prepend(...whole, ...lost);
   // The list reads in page order, not in the order the comments were made.
   renderCommentList(cards.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)));
 }
 
+/** A comment's line hint as a 0-based source line, the way data-line counts. */
+function lineHintOf({ location, line }) {
+  return (Number.isInteger(line) ? line : Number(/^line (\d+)$/.exec(location)?.[1] ?? 1)) - 1;
+}
+
 const LOST_LABEL = 'This passage changed';
+const WAS_LABEL = 'Was';
 const STATUS_LABEL = { fixed: 'Fixed', answered: 'Answered', declined: 'Declined' };
 
 /**
@@ -3660,7 +3682,10 @@ function renderCommentList(cards) {
       const text = document.createElement('span'); // a button will not clamp its own lines
       const { comment, lost } = cardSource.get(card);
       const status = comment.status ? `${STATUS_LABEL[comment.status]}: ` : '';
-      text.textContent = `${status}${lost ? `${LOST_LABEL}: ` : ''}${comment.text}`;
+      text.textContent =
+        lost && comment.status
+          ? `${status}${comment.text} · ${WAS_LABEL}: ${comment.quote}`
+          : `${status}${lost ? `${LOST_LABEL}: ` : ''}${comment.text}`;
       item.append(text);
       item.addEventListener('click', () => {
         closeDrawer(); // on a phone the list is over the comment it is jumping to

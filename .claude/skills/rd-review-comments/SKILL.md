@@ -30,7 +30,7 @@ resolve writes the outcome and the handler's reply, accept removes the comment, 
 
 ### The page
 
-/api/file carries the comments with the document, so no second request can land after the scroll has settled. renderStoredComments places a card under the block that holds the quote, or at the top labelled "This passage changed" when it is lost; commentCard draws the state line, the unchanged flag, the replies and, for a handled comment and a writable server, Accept, Reopen and Show change.
+/api/file carries the comments with the document, so no second request can land after the scroll has settled. renderStoredComments places a card under the block that holds the quote, or, when the quote is lost, under the innermost block that starts at or above its line hint (at the top when none does), labelled "This passage changed" if it is open and "Was: <quote>" if it is handled; commentCard draws the state line, the unchanged flag, the replies and, for a handled comment and a writable server, Accept, Reopen and Show change.
 
 Every write of the comment file sends comments-changed on /api/events to every page, because a comment Claude handles through its plugin changes no document and no watcher would tell. The page ignores the event while one of its own sends is out (commentSends), since that send reloads the document itself, holding scrollTop. loadFile keeps the event stream when it reloads the same file: a stream opened again would miss an event sent while it was down, which is exactly the resolve that triggered the reload. e2e "Show change" goes red without that guard.
 
