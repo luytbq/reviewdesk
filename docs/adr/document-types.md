@@ -105,19 +105,24 @@ There is no view switcher: one type opens a file. A switcher showing the other c
 
 Why: someone who installs an outside plugin for a type wants its view, and the plugin file is already the one list the user orders and edits.
 
-## The first stable release ships plugins for markdown, CSV, code and text, diffs, images and PDF
+## The first stable release ships plugins for markdown, CSV, code and text, Java and Go, diffs, images and PDF
 
 Status: Accepted
 
 1. markdown (.md, .markdown): rendering, mermaid, outline, editing, comments on the rendered text.
 2. csv (.csv): a table with the first row as header and the source line of each row, editing as text, comments on cells and rows. The delimiter (comma, semicolon, tab or pipe) is detected from the first row. Past 100,000 cells the table is cut, with a note.
-3. text, by extension .java, .go, .js, .ts, .py, .sh, .sql, .json, .yaml, .yml, .xml, .properties, .toml, .ini, .html, .css, .mmd, .txt, .log and by name Dockerfile, Makefile: highlighting with highlight.js, line numbers, comments on a line range, editing. No outline yet.
-4. diff (.diff, .patch): shown by file and hunk, comments per line, read-only.
-5. media (images and PDF): viewing, with a remark on the whole file only.
+3. text, by extension .js, .ts, .py, .sh, .sql, .json, .yaml, .yml, .xml, .properties, .toml, .ini, .html, .css, .mmd, .txt, .log and by name Dockerfile, Makefile: highlighting with highlight.js, line numbers, comments on a line range, editing. No outline.
+4. java (.java) and go (.go): everything text does, plus an outline of the file's declarations, folding of their bodies, and a comment location that names the declaration the comment is in.
+5. diff (.diff, .patch): shown by file and hunk, comments per line, read-only.
+6. media (images and PDF): viewing, with a remark on the whole file only.
 
 Why: these are the files Claude produces most, and they need nothing beyond the two dependencies already in use.
 
-All five are built. media shows an image from /files and a PDF as a link that opens the browser's own viewer in a new tab, since the page's policy forbids frames and objects; /files serves a PDF that a binary type claims without --serve-all, judged on the name asked for and the file it lands on, as it judges images. A comment on an image or a PDF records its version but copies no snapshot of its bytes, and "Marked fixed, but the passage reads the same" compares the versions. text also claims .svg, which security.md keeps to its source like .html. Its lines are one block each, so a selection over several lines names its first and last line and the card goes under the last; the line number is a pseudo-element, never copied with the code. Past 1 MiB a file is shown without highlighting, with a note. diff reads git's patches and diff -u output, a hunk's counts deciding where it ends; each file is a section headed by its path (and in the outline), each source line a row with both sides' numbers drawn by css, and the + and - kept as text so a copied selection is still a piece of the diff. A patch is never editable.
+All six are built. media shows an image from /files and a PDF as a link that opens the browser's own viewer in a new tab, since the page's policy forbids frames and objects; /files serves a PDF that a binary type claims without --serve-all, judged on the name asked for and the file it lands on, as it judges images. A comment on an image or a PDF records its version but copies no snapshot of its bytes, and "Marked fixed, but the passage reads the same" compares the versions. text also claims .svg, which security.md keeps to its source like .html. Its lines are one block each, so a selection over several lines names its first and last line and the card goes under the last; the line number is a pseudo-element, never copied with the code. Past 1 MiB a file is shown without highlighting, with a note. diff reads git's patches and diff -u output, a hunk's counts deciding where it ends; each file is a section headed by its path (and in the outline), each source line a row with both sides' numbers drawn by css, and the + and - kept as text so a copied selection is still a piece of the diff. A patch is never editable.
+
+java and go read a file's shape without a compiler: a tokenizer that skips strings, raw strings, text blocks, characters and comments, then brace matching. Java lists its types and, under each, its methods and constructors with their parameter types, past annotations, lambdas, anonymous classes and enum constants with bodies; Go lists its top-level types, functions and methods (Receiver.Name()). Code they cannot follow costs entries, never a wrong fold, since a fold only comes from braces that match. They render through text.js, which takes the outline as entries and folds: an entry's line becomes a heading element styled as code, so the outline and scrollspy treat it like a markdown heading, and a fold is a details element around the lines between the braces, its summary an empty toggle in the gutter, so a click on code selects and never folds; folded, the summary is the row that says how many lines it hides. A comment's location reads Class.method(Type) line N or Receiver.Name() line N, and resolves through its line number, so the name is for the reader and Claude. Their style files are text.css with the code rules appended, the same file twice, since a style must sit in its own plugin's folder; a test keeps the two equal. An empty line holds a br, so a copied selection keeps blank lines.
+
+Why two plugins and not text with options: each language's reading is its own, and one can be disabled, replaced or fixed without touching the other.
 
 Consequences: docx, xlsx and drawio come later, each as its own file type plugin. A diff between two git revisions comes later through a source plugin.
 

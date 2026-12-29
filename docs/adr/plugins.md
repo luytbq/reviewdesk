@@ -67,7 +67,7 @@ Security: whether a capability is a barrier or only a contract depends on the pl
 
 Status: Accepted
 
-The markdown, csv, text, diff and media plugins ship in the package and are enabled when rdk first writes the plugin file below, which lists every plugin of the package. They use the same manifest and the same file type contribution as an outside plugin, and an outside plugin cannot take their names. The user can disable any of them in the file, or replace one with an outside plugin listed after it.
+The markdown, csv, text, java, go, diff and media plugins ship in the package and are enabled when rdk first writes the plugin file below, which lists every plugin of the package. They use the same manifest and the same file type contribution as an outside plugin, and an outside plugin cannot take their names. The user can disable any of them in the file, or replace one with an outside plugin listed after it.
 
 Why: without them a fresh install shows an empty Explorer.
 

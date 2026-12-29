@@ -52,7 +52,7 @@ test('the shipped plugins open markdown, csv, text, diffs and media without any 
 
   assert.equal((await json('/api/search?q=needle')).results[0].path, 'd.csv');
   assert.equal((await fetch(`${base}/api/file?path=t.dat`)).status, 400);
-  assert.deepEqual((await json('/api/config')).fileTypes.map((f) => f.id), ['csv.table', 'diff.unified', 'markdown.document', 'media.view', 'text.source']);
+  assert.deepEqual((await json('/api/config')).fileTypes.map((f) => f.id), ['csv.table', 'diff.unified', 'go.source', 'java.source', 'markdown.document', 'media.view', 'text.source']);
 });
 
 test('a csv file saves through the same version lock', async (t) => {
@@ -185,5 +185,5 @@ test('a file type brings its stylesheet as a file of its plugin, read once at lo
 test('the shipped plugins load when the served directory holds the package', async () => {
   const root = await resolveRoot(path.join(import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname), '..'));
   const host = await loadPlugins([], { root, appVersion: APP_VERSION, host: '0.0.0.0' });
-  assert.deepEqual(host.shipped.map((p) => p.manifest.name), ['csv', 'diff', 'markdown', 'media', 'text']);
+  assert.deepEqual(host.shipped.map((p) => p.manifest.name), ['csv', 'diff', 'go', 'java', 'markdown', 'media', 'text']);
 });

@@ -38,7 +38,7 @@ test('html and svg are shown as their source, escaped, never as markup', () => {
 
 test('the language follows the extension or the whole name, and a file too large to highlight is still shown', () => {
   assert.deepEqual(['a.py', 'b.yml', 'Dockerfile', 'Makefile', 'x.mmd', 'y.LOG'].map(languageOf), ['python', 'yaml', 'dockerfile', 'makefile', null, null]);
-  const big = renderText('const a = 1;\n'.repeat(10), 'a.js', 50);
+  const big = renderText('const a = 1;\n'.repeat(10), 'a.js', { maxHighlight: 50 });
   assert.match(big.html, /Too large to highlight/);
   assert.ok(!big.html.includes('hljs-keyword'));
   assert.equal(lines(big.html).length, 10);

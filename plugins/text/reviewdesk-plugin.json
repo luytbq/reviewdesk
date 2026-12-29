@@ -10,7 +10,7 @@
         "id": "text.source",
         "title": "Source",
         "extensions": [
-          ".java", ".go", ".js", ".ts", ".py", ".sh", ".sql", ".json", ".yaml", ".yml", ".xml",
+          ".js", ".ts", ".py", ".sh", ".sql", ".json", ".yaml", ".yml", ".xml",
           ".properties", ".toml", ".ini", ".html", ".svg", ".css", ".mmd", ".txt", ".log"
         ],
         "names": ["Dockerfile", "Makefile"],

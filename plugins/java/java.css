@@ -1,0 +1,84 @@
+/* Lines are blocks, so a selection over several of them still reads as lines
+   when copied, and the number in front of each is a pseudo-element that is
+   never selected or copied. */
+.text-view .text-source {
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.text-view .text-line {
+  display: block;
+  position: relative;
+  min-height: 1lh;
+  padding-left: 4.5em;
+}
+
+.text-view .text-line::before {
+  content: attr(data-n);
+  position: absolute;
+  left: 0;
+  width: 3.5em;
+  color: var(--rd-fg-muted);
+  text-align: right;
+  user-select: none;
+}
+
+.text-view .text-note {
+  color: var(--rd-fg-muted);
+}
+
+/* A card sits among the lines: it is prose, not code. */
+.text-view .rd-comment {
+  margin: var(--rd-space-1) 0 var(--rd-space-2) 4.5em;
+  font-family: var(--rd-font-ui);
+  white-space: normal;
+}
+
+/* The java and go plugins draw with text.css above and the rules below; their
+   two style files are the same file. */
+
+/* A declaration's line is a heading, so the outline and scrollspy find it, yet
+   it reads as the code around it. */
+.text-view .code-entry {
+  margin: 0;
+  padding: 0 0 0 4.5em;
+  border: 0;
+  font: inherit;
+  line-height: inherit;
+  scroll-margin-top: 16px;
+}
+
+/* A fold's toggle sits in the gutter of the line that opens it, so a click on
+   the code itself selects and never folds. Folded, the toggle becomes the row
+   that stands for the hidden lines. */
+.text-view .code-fold {
+  display: block;
+  position: relative;
+}
+
+.text-view .code-fold > summary {
+  display: block;
+  position: absolute;
+  top: -1lh;
+  left: 3.7em;
+  width: 0.8em;
+  height: 1lh;
+  color: var(--rd-fg-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.text-view .code-fold > summary::before {
+  content: "▾";
+}
+
+.text-view .code-fold:not([open]) > summary {
+  position: static;
+  width: auto;
+  padding-left: 4.5em;
+}
+
+.text-view .code-fold:not([open]) > summary::before {
+  content: "⋯ " attr(data-hidden) " lines";
+}
