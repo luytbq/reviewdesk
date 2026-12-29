@@ -112,6 +112,27 @@ test('Claude resolves only a comment it was sent, as claude, and a reopen makes 
   assert.equal((await route(host, 'GET', 'status')()).pendingComments, 1);
 });
 
+test('a restarted reviewdesk does not run again a call the status file still lists, so a later comment stays due', async (t) => {
+  const { host, dock, beat, lines, route, settle, load } = await start(t);
+  await host.comments.add('a.md', { location: 'line 3', quote: 'some text', text: 'first', content: '# A\n\nsome text\n', author: 'user' });
+  await settle();
+  dock.calls.push({ id: 'k1', type: 'send' });
+  await beat();
+  await settle();
+  assert.equal(lines.filter((l) => l.type === 'send-comments').length, 1);
+  dock.requests.push({ id: 'k1', type: 'send-comments', result: 'accepted' });
+  await beat();
+  await settle();
+
+  await host.comments.add('a.md', { location: 'line 3', quote: 'some text', text: 'second', content: '# A\n\nsome text\n', author: 'user' });
+  await settle();
+  await host.deactivate();
+  const again = await load();
+  await settle();
+  assert.equal(lines.filter((l) => l.type === 'send-comments').length, 1);
+  assert.equal((await route(again, 'GET', 'status')()).pendingComments, 1);
+});
+
 test('a send the engine dropped leaves its comments due', async (t) => {
   const { host, dock, beat, route, settle } = await start(t);
   await host.comments.add('a.md', { location: 'line 3', quote: 'some text', text: 'shorter', content: '# A\n\nsome text\n', author: 'user' });

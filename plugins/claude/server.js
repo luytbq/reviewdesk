@@ -74,6 +74,15 @@ export async function activate(api) {
   // request id --> [comment id, replies] it carried, marked sent once the dock accepts it
   const inFlight = new Map();
   const handledCalls = new Set();
+  // The dock keeps listing calls it made, so the ones already in the file were
+  // answered by the reviewdesk before this one. Run again, a send would match
+  // that send's accepted request and mark comments sent that Claude never got.
+  try {
+    const before = JSON.parse(await fs.readFile(file, 'utf8'));
+    for (const call of Array.isArray(before?.calls) ? before.calls : []) if (typeof call?.id === 'string') handledCalls.add(call.id);
+  } catch {
+    // no status file yet: nothing was asked before
+  }
 
   // One write at a time: two would rename the same temporary file.
   let saving = Promise.resolve();
