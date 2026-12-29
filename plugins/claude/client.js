@@ -89,9 +89,11 @@ export async function activate(ctx) {
   // send a prompt and then the comments before the dock has answered the first.
   const isBusy = () =>
     !isLive() || status.busy || status.state === 'running' || status.state === 'waiting' || pending.size > 0;
+  // Comments may join a running turn (the dock delivers them into it), a prompt may not.
+  const isCommentsBusy = () => !isLive() || status.busy || status.state === 'waiting' || pending.size > 0;
 
   async function sendComments() {
-    if (isBusy() || ctx.document.isComposing) return false;
+    if (isCommentsBusy() || ctx.document.isComposing) return false;
     if (ctx.document.isDirty) {
       try {
         await ctx.document.save();
@@ -236,7 +238,7 @@ export async function activate(ctx) {
             const label = dirty ? 'Lưu và gửi comment' : `Gửi ${count} comment`;
             const withPrompt = prompt.value.trim() !== '' ? ' kèm prompt' : '';
             comments.textContent = waitingFor('send-comments') ? 'Đang gửi…' : label + withPrompt;
-            comments.disabled = isBusy();
+            comments.disabled = isCommentsBusy();
           }
         };
         draw();

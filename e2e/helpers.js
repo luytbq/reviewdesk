@@ -90,9 +90,10 @@ Some prose.
 export const HELLO_PLUGIN = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'examples', 'plugins', 'hello');
 
 /**
- * plugins: [{ dir, options }]. Each folder is copied to a fresh temporary one
- * first, so its server module is imported anew and keeps no state from the
- * spec before.
+ * plugins: [{ dir, options, packaged }]. Each folder is copied to a fresh
+ * temporary one first, so its server module is imported anew and keeps no
+ * state from the spec before. A packaged one (a plugin under plugins/) loads
+ * in place instead: the loader refuses its name anywhere else.
  */
 export async function launch({ readOnly = false, prefix = '', password = null, title = null, onShutdown = null, serveAll = false, plugins = [], notify = () => {} } = {}) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-e2e-'));
@@ -113,16 +114,21 @@ export async function launch({ readOnly = false, prefix = '', password = null, t
   await fs.writeFile(path.join(root, 'src', 'index.rs'), 'fn main() {}'); // no plugin opens it: must be pruned
 
   clearTreeCache();
+  const specs = [];
   const pluginDirs = [];
   const options = {};
-  for (const { dir, options: opts } of plugins) {
-    const copy = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-plugin-'));
-    await fs.cp(dir, copy, { recursive: true });
-    pluginDirs.push(copy);
-    const name = JSON.parse(await fs.readFile(path.join(copy, 'reviewdesk-plugin.json'), 'utf8')).name;
+  for (const { dir, options: opts, packaged = false } of plugins) {
+    let at = dir;
+    if (!packaged) {
+      at = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-plugin-'));
+      await fs.cp(dir, at, { recursive: true });
+      pluginDirs.push(at);
+    }
+    specs.push({ dir: at, packaged });
+    const name = JSON.parse(await fs.readFile(path.join(at, 'reviewdesk-plugin.json'), 'utf8')).name;
     if (opts) options[name] = opts;
   }
-  const pluginHost = await loadPlugins(pluginDirs.map((dir) => ({ dir })), {
+  const pluginHost = await loadPlugins(specs, {
     root,
     appVersion: APP_VERSION,
     readOnly,
