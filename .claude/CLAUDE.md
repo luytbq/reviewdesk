@@ -55,12 +55,14 @@ The code is split by the stage of the review loop it serves (docs/adr/code-layou
 | src/documents/ | the file type registry: which plugin opens which file |
 | src/comments/ | the comment store, the only writer of .reviewdesk/comments.md and its snapshots; anchoring a quote to a line; the passage diff behind Show change |
 | src/plugins/ | plugin loading, manifest, the api a plugin's server half gets (loader.js); the global plugin file (config.js); the rdk plugin command and what a run loads (manage.js) |
-| src/shared/ | DOM-free modules: the comment file parser, the line diff. Not served to the page yet |
+| src/diffs/ | the in-memory store of diffs plugins push (api.diffs), and the watch that tells them a file changed |
+| src/shared/ | DOM-free modules: the comment file parser, the line diff, the unified diff reader. Not served to the page yet |
 | web/ | the page: app.js, the dock and plugin ctx, styles, vendored mermaid |
 | plugins/markdown/, plugins/csv/, plugins/text/, plugins/java/, plugins/go/, plugins/diff/, plugins/media/ | the shipped file type plugins, loaded on every start; java and go render through plugins/text/text.js |
+| plugins/git/ | pushes each changed file's diff since HEAD and since the merge-base with the base branch, for every repo at the root or two levels under it; off until rdk plugin enable git |
 | plugins/claude/ | the Claude plugin: the user turns it on with rdk plugin enable claude, the dock mod's RDK tab requires it with --require-plugin |
 
-Imports go one way: server may use workspace, documents, comments and plugins; comments uses only workspace; nothing imports server.
+Imports go one way: server may use workspace, documents, comments, diffs and plugins; comments uses only workspace; diffs uses only shared; nothing imports server.
 
 ## Architecture
 
@@ -146,4 +148,4 @@ When you add a test for a fix, remove the fix and confirm the test goes red. Thr
 
 The corollary: when a browser test is flaky, find the race before relaxing the assertion. e2e/helpers.js has a spySettled helper for exactly one such race, where a reload can beat scrollspy's next animation frame.
 
-The browser specs are split by feature (explorer, document, scroll-memory, drawers, editor, copy, comments, csv, text, code, diff, media, claude, fs-ops, pins, prefix, mobile, csp, and more), each launching its own server against its own temp root via launch() in e2e/helpers.js. That file is a module, not a spec, and it lives in e2e/ so node's test discovery never sees it. The isolation is the point: a top-level test.afterEach applies to every test in its file, so cleanup hooks stay scoped to the feature whose files they delete, and the calibrated README fixture (see the comment above it in helpers.js) is shared by reference instead of by copy.
+The browser specs are split by feature (explorer, document, scroll-memory, drawers, editor, copy, comments, csv, text, code, diff, diffs, media, claude, fs-ops, pins, prefix, mobile, csp, and more), each launching its own server against its own temp root via launch() in e2e/helpers.js. That file is a module, not a spec, and it lives in e2e/ so node's test discovery never sees it. The isolation is the point: a top-level test.afterEach applies to every test in its file, so cleanup hooks stay scoped to the feature whose files they delete, and the calibrated README fixture (see the comment above it in helpers.js) is shared by reference instead of by copy.

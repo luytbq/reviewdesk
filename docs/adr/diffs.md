@@ -1,0 +1,53 @@
+# Diffs in the file
+
+How Reviewdesk shows what changed in a document, so the reader reviews an edit inside the whole file and comments on it like any other passage.
+
+## A change is shown inside the file it changes, never as a separate patch
+
+Status: Accepted
+
+A document that has a diff opens as itself: the file type's own renderer draws it, so Java and Go keep their highlighting, outline and folds. On top of that the page marks each changed line: a line the diff adds is marked added, a line that replaces removed ones is marked changed, and the removed lines are drawn as dimmed rows in front of the line that follows them. A removed row has no number and holds no text node (its words are drawn by css), so it is never quoted, copied or counted as a line, and a comment still anchors to the file's real lines.
+
+Marks need one block per source line, which is what the text, java and go plugins draw. A type whose blocks cover several lines (markdown, csv) gets the changed marks on every block that holds a changed line, and no removed rows, since there is no line between two blocks to put them on.
+
+Why: the reader wants to judge an edit with the code around it, with the type's own help (outline, folds), and to comment on the real file. A patch shows only hunks, and a comment on a patch is a comment on another file.
+
+## Plugins push diffs, and the core keeps no versions
+
+Status: Accepted
+
+The core is a passive store. A plugin with the diffs.write capability calls api.diffs.set(path, baseline, diff, { label, note }) and api.diffs.clear(path, baseline), where:
+
+1. path is a file under the root, in the root-relative posix spelling the page uses. A diff of a path no file type opens as text (a secret file, an image, an unclaimed extension) is kept but never listed or served. The type is asked when serving, not when pushing, because plugins activate in the plugin file's order and a pusher may come before the type that opens its file.
+2. baseline is an id the plugin chooses, ^[a-z0-9][a-z0-9:._-]{0,63}$, for example head or base:main. Two plugins may push the same path under different baselines.
+3. diff is a unified diff of that one file, as git diff and diff -u print it: headers are skipped, the hunks are read, and a diff naming more than one file is refused. At most 1 MiB.
+4. label (up to 60 characters) is what the page's picker shows, note (up to 500) is shown beside it.
+
+The store lives in memory: a plugin that keeps state pushes again when it activates. The core never computes a diff and never stores a base version.
+
+When the page asks for a document, the core checks every diff against the current text: the context and added lines of each hunk must read the same at their new-side line numbers. A diff that does not match is sent as stale, with no marks, and the page says so. Every file with a diff is watched; when it changes the core tells the plugins through api.diffs.onFileChange(listener(path)), so they push again.
+
+The page offers a picker of the baselines pushed for the open document, plus "no diff". The last choice is remembered in the browser and applies to any document that has that baseline (or to every document, when it was no diff); otherwise the first baseline in push order is shown. The explorer shows a Changes block above the tree, listing every path that has a diff; it refreshes on a diffs-changed event on /api/events.
+
+Why push: only a plugin knows when a change is worth showing (a turn ended, a commit landed, a file was chosen for review). A core that pulled would have to guess when to ask, which is knowing too much. Why unified diff: every tool already writes it, so a plugin never learns a Reviewdesk format. Why no versions in the core: which base a change is measured from is the plugin's business, and keeping bases would make the core a version store.
+
+Consequences: a restart of reviewdesk empties the store until the plugins push again. A diff for a document the page has not reloaded since is checked when it is next served.
+
+## A git plugin ships for the bases git knows
+
+Status: Accepted
+
+plugins/git, shipped and off until rdk plugin enable git, finds the repos at the root and one and two levels under it, so a task that spans several repos is reviewed from their parent folder. For every file it finds changed it pushes:
+
+1. head, "Since last commit": the diff against HEAD, an untracked file against nothing.
+2. base:<branch>, "Since <branch>": the diff against the merge-base with the base branch, for a feature branch that runs over several commits and days. The branch is the plugin option base, or else the repo's origin/HEAD, or else main or master, whichever exists.
+
+It runs git with execFile and fixed arguments in the repo's folder, recomputes when the repo's status or HEAD changes (checked every 3 seconds) or when the core reports a file change, and clears the diffs of a file that no longer differs.
+
+Why off by default: it starts git processes in whatever folder rdk serves.
+
+## Claude chooses what enters the review
+
+Status: Proposed
+
+The Claude plugin pushes a baseline turn, "This turn", for the files Claude edited in the last turn, from the copies the dock keeps when a turn starts, and a tool lets Claude add a file to the review with a note on why. Claude never cuts a hunk out of a file's diff, since a hidden hunk is an edit the reader never sees.

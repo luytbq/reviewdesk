@@ -56,6 +56,7 @@ const SHIPPED = [
   { name: 'claude', source: 'builtin:claude', enabled: false, options: {} },
   { name: 'csv', source: 'builtin:csv', enabled: true, options: {} },
   { name: 'diff', source: 'builtin:diff', enabled: true, options: {} },
+  { name: 'git', source: 'builtin:git', enabled: false, options: {} },
   { name: 'go', source: 'builtin:go', enabled: true, options: {} },
   { name: 'java', source: 'builtin:java', enabled: true, options: {} },
   { name: 'markdown', source: 'builtin:markdown', enabled: true, options: {} },
@@ -80,7 +81,7 @@ test('a plugin a newer package ships is added first, so a plugin the user listed
   const notes = [];
   await syncPluginFile(config, { stderr: (l) => notes.push(l) });
   assert.deepEqual(await readPluginFile(config), [SHIPPED[0], ...SHIPPED.slice(2), SHIPPED[1], mine]);
-  assert.match(notes.join(''), /added claude, diff, go, java, markdown, media, text, shipped with this reviewdesk/);
+  assert.match(notes.join(''), /added claude, diff, git, go, java, markdown, media, text, shipped with this reviewdesk/);
 });
 
 test('add installs a plugin enabled and last, by its manifest name and real folder, after showing what it declares', async (t) => {

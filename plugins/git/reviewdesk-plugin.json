@@ -1,0 +1,11 @@
+{
+  "name": "git",
+  "displayName": "Git changes",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "server": "./server.js",
+  "capabilities": ["diffs.write"],
+  "options": {
+    "base": { "description": "the branch a feature branch is compared with; default origin/HEAD, else main or master" }
+  }
+}

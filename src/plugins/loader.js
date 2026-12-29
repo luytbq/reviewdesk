@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { CommentStore } from '../comments/store.js';
+import { DiffStore } from '../diffs/store.js';
 import { FileTypeRegistry, MAX_DOCUMENT_BYTES } from '../documents/registry.js';
 import { isContained, safeResolve } from '../workspace/paths.js';
 import { streamVersion } from '../workspace/write.js';
@@ -49,7 +50,7 @@ export const OPTION_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const KNOWN_CONTRIBUTES = new Set(['views', 'commands', 'fileTypes']);
 const MAX_STYLE_BYTES = 64 * 1024;
 /** What a server half may do beyond its own routes; api holds only what the manifest asks for. */
-const CAPABILITIES = new Set(['comments.read', 'comments.resolve']);
+const CAPABILITIES = new Set(['comments.read', 'comments.resolve', 'diffs.write']);
 const EXTENSION_RE = /^(\.[a-z0-9_-]+)+$/;
 
 /** The plugins that come with the package. */
@@ -407,6 +408,8 @@ export class PluginHost {
   fileTypes = new FileTypeRegistry();
   /** The served directory's comment store, shared with the server so every write goes through one queue. */
   comments = null;
+  /** The diffs plugins pushed, shared with the server, which marks them on the documents it serves. */
+  diffs = null;
   hub = new EventHub();
   /** The plugin flags of this run, so the offline screen can print the whole command. */
   args = [];
@@ -457,6 +460,7 @@ export class PluginHost {
       }
       plugin.subscriptions.length = 0;
     }
+    this.diffs?.close();
     this.hub.close();
   }
 }
@@ -583,6 +587,20 @@ export async function loadPlugins(specs, {
 }) {
   const pluginHost = new PluginHost();
   pluginHost.comments = new CommentStore(root);
+  pluginHost.diffs = new DiffStore({
+    async resolve(rel) {
+      const abs = await safeResolve(root, rel);
+      if (!(await fsp.stat(abs)).isFile()) throw new Error(`${rel} is not a file`);
+      return abs;
+    },
+    // Asked when serving, not when a diff is pushed: plugins activate in the
+    // plugin file's order, so a type listed after the pusher is not there yet.
+    // A secret file matches no type, so it is never shown.
+    shows(rel) {
+      const type = pluginHost.fileTypes.match(rel);
+      return type !== null && !type.binary;
+    },
+  });
   const loopback = LOOPBACK.has(host) && allowHosts.length === 0;
   const hasPassword = password !== null && password !== undefined;
   const shippedNames = new Set((await listShipped()).map((s) => s.name));
@@ -608,6 +626,26 @@ export async function loadPlugins(specs, {
     if (!known.has(optName)) throw new PluginLoadError(optName, '--plugin-opt names a plugin that was not loaded');
   }
   return pluginHost;
+
+  /** The diff store as a plugin sees it: it sets and clears only its own diffs. */
+  function diffsApi(manifest, plugin) {
+    const store = pluginHost.diffs;
+    plugin.subscriptions.push(disposable(() => store.clearPlugin(manifest.name)));
+    return Object.freeze({
+      set: (rel, baseline, diff, { label, note } = {}) => store.set(rel, baseline, diff, { label, note, plugin: manifest.name }),
+      clear(rel, baseline) {
+        const own = store.of(rel).filter((b) => baseline === undefined || b.id === baseline);
+        if (own.length === 0) return;
+        for (const b of own) if (store.ownerOf(rel, b.id) === manifest.name) store.clear(rel, b.id);
+      },
+      onFileChange(listener) {
+        if (typeof listener !== 'function') throw new Error('onFileChange takes a function');
+        const sub = disposable(store.onFileChange(listener));
+        plugin.subscriptions.push(sub);
+        return sub;
+      },
+    });
+  }
 
   /**
    * The comment store as a plugin sees it, cut to its capabilities. The
@@ -759,6 +797,7 @@ export async function loadPlugins(specs, {
         },
       }),
       ...(manifest.capabilities.some((c) => c.startsWith('comments.')) && { comments: commentsApi(manifest, plugin) }),
+      ...(manifest.capabilities.includes('diffs.write') && { diffs: diffsApi(manifest, plugin) }),
       log: Object.freeze(plugin.log),
     });
 

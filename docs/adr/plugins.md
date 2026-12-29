@@ -59,7 +59,7 @@ Plugins read and write documents, comments and review state only through the cor
 
 Why: one point of control for every plugin, so the core sets locks, checks paths and stamps authors in one place.
 
-Built so far: two capabilities, comments.read (api.comments.list and api.comments.onDidChange) and comments.resolve (api.comments.resolve, stamped with the plugin's name). The manifest lists them under capabilities; an unknown name is skipped with a warning, and api.comments holds only the functions the declared ones give.
+Built so far: three capabilities, comments.read (api.comments.list and api.comments.onDidChange), comments.resolve (api.comments.resolve, stamped with the plugin's name) and diffs.write (api.diffs, diffs.md). The manifest lists them under capabilities; an unknown name is skipped with a warning, and api.comments holds only the functions the declared ones give.
 
 Security: whether a capability is a barrier or only a contract depends on the plugin's trust level; see security.md, Plugins.
 
@@ -72,7 +72,7 @@ The markdown, csv, text, java, go, diff and media plugins ship in the package an
 Why: without them a fresh install shows an empty Explorer.
 
 Consequences:
-1. A shipped plugin that is not a file type plugin, such as claude, is listed disabled and has to be enabled by the user.
+1. A shipped plugin that is not a file type plugin, such as claude or git, is listed disabled and has to be enabled by the user.
 2. Markdown and highlighting code lives in these plugins, not in the core.
 
 ## Plugins are installed through a global file and the rdk plugin command; the --plugin flag is gone

@@ -152,7 +152,7 @@ export async function launch({ readOnly = false, prefix = '', password = null, t
     for (const dir of pluginDirs) await fs.rm(dir, { recursive: true, force: true });
   };
 
-  return { root, base, server, stop };
+  return { root, base, server, stop, plugins: pluginHost };
 }
 
 /** Write it the way an editor would: temp file, rename over the target. */

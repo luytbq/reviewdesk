@@ -8,6 +8,9 @@ const openLeftBtn = document.getElementById('open-left');
 const openRightBtn = document.getElementById('open-right');
 
 const treeEl = document.getElementById('tree');
+const changesEl = document.getElementById('changes');
+const changesListEl = document.getElementById('changes-list');
+const diffPickEl = document.getElementById('diff-pick');
 const searchEl = document.getElementById('search');
 const searchNameBtn = document.getElementById('search-name');
 const searchTextBtn = document.getElementById('search-text');
@@ -901,6 +904,7 @@ function renderTree() {
 }
 
 function markActiveFile(rel) {
+  for (const link of changesListEl.querySelectorAll('a.change-file')) link.classList.toggle('active', link.dataset.path === rel);
   // The tab bar highlights the same file the tree does, and this is the one
   // place every load already passes through.
   for (const tab of tabbarEl.querySelectorAll('.tab')) {
@@ -947,6 +951,7 @@ function setUnread(on) {
 }
 
 async function loadTree() {
+  loadChanges(); // polled with the tree, so a missed diffs-changed event costs ten seconds at most
   const headers = state.etag ? { 'If-None-Match': state.etag } : {};
   let res;
   try {
@@ -1355,6 +1360,115 @@ treeEl.addEventListener('click', (event) => {
   if (row) state.selectAnchor = row.dataset.path;
   openTreeLink(link);
 });
+
+// Diffs ----------------------------------------------------------------------
+//
+// Plugins push a unified diff per file and baseline; the server checks it
+// against the text it serves and sends the marks. The page only draws them.
+
+const DIFF_KEY = 'rd-diff-baseline';
+let docDiffs = [];
+
+async function loadChanges() {
+  let res;
+  try {
+    res = await fetch(api('api/diffs'));
+  } catch {
+    return;
+  }
+  if (!res.ok) return;
+  const { files } = await res.json();
+  changesEl.hidden = files.length === 0;
+  changesListEl.replaceChildren(
+    ...files.map((f) => {
+      const link = document.createElement('a');
+      link.className = 'change-file';
+      link.href = urlFor(f.path, null);
+      link.dataset.path = f.path;
+      link.textContent = f.path;
+      link.title = `${f.path}\n${f.baselines.map((b) => b.label).join(', ')}`;
+      link.classList.toggle('active', f.path === state.path);
+      return link;
+    }),
+  );
+}
+
+changesListEl.addEventListener('click', (event) => {
+  const link = event.target.closest('a.change-file');
+  if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  openTreeLink(link);
+});
+
+/** The baselines pushed for the open document; the last one picked, when it is there, else the first. */
+function renderDiffPicker(diffs) {
+  docDiffs = Array.isArray(diffs) ? diffs : [];
+  diffPickEl.hidden = docDiffs.length === 0;
+  if (docDiffs.length === 0) return diffPickEl.replaceChildren();
+  const saved = localStorage.getItem(DIFF_KEY);
+  const chosen = saved === '' ? '' : docDiffs.some((d) => d.id === saved) ? saved : docDiffs[0].id;
+  diffPickEl.replaceChildren(
+    new Option('No diff', ''),
+    ...docDiffs.map((d) => {
+      const option = new Option(d.stale ? `${d.label} (out of date)` : d.label, d.id);
+      option.title = d.note;
+      return option;
+    }),
+  );
+  diffPickEl.value = chosen;
+}
+
+diffPickEl.addEventListener('change', () => {
+  localStorage.setItem(DIFF_KEY, diffPickEl.value);
+  applyDiffMarks();
+});
+
+/**
+ * Added and changed lines get a class; removed lines become rows of their own
+ * in front of the line that follows them. A removed row carries its words in
+ * a data attribute drawn by css, so it is never quoted, copied or counted. A
+ * type whose blocks span several lines gets the classes on the innermost block
+ * holding the line, and no removed rows: there is no line to put them before.
+ */
+function applyDiffMarks() {
+  for (const el of docEl.querySelectorAll('.rd-diff-removed')) el.remove();
+  for (const el of docEl.querySelectorAll('.rd-diff-added, .rd-diff-changed')) el.classList.remove('rd-diff-added', 'rd-diff-changed');
+  const diff = docDiffs.find((d) => d.id === diffPickEl.value);
+  if (!diff) return;
+
+  const lineEls = new Map([...docEl.querySelectorAll('.text-line[data-line]')].map((el) => [Number(el.dataset.line), el]));
+  const blocks = lineEls.size > 0 ? [] : [...docEl.querySelectorAll('[data-line][data-line-end]')];
+  const mark = (n, cls) => {
+    const own = lineEls.get(n - 1);
+    if (own) return own.classList.add(cls);
+    const holding = blocks.filter((b) => Number(b.dataset.line) <= n - 1 && n - 1 < Number(b.dataset.lineEnd));
+    for (const b of holding) if (!holding.some((other) => other !== b && b.contains(other))) b.classList.add(cls);
+  };
+  for (const n of diff.added) mark(n, 'rd-diff-added');
+  for (const n of diff.changed) mark(n, 'rd-diff-changed');
+  if (lineEls.size === 0) return;
+
+  const last = [...lineEls.values()].at(-1);
+  for (const { before, lines } of diff.removed) {
+    const anchor = lineEls.get(before - 1);
+    const rows = lines.map((text) => {
+      const row = document.createElement('span');
+      row.className = 'rd-diff-removed';
+      row.dataset.text = text;
+      row.setAttribute('aria-hidden', 'true');
+      return row;
+    });
+    if (anchor) anchor.before(...rows);
+    else last.after(...rows);
+  }
+}
+
+function onDiffsChanged() {
+  loadChanges();
+  if (state.path !== null && state.mode === 'view' && draft === null) {
+    loadFile(state.path, { push: false, restoreTop: contentEl.scrollTop });
+  }
+}
 
 // Pinned files ---------------------------------------------------------------
 
@@ -2467,6 +2581,8 @@ async function loadFile(
   docEl.innerHTML = data.html; // 1. content in
   decorateCodeBlocks(); // 2. before mermaid, while the diagram source still exists
   renderStoredComments(data.comments); // before anything measures: a card has a height
+  renderDiffPicker(data.diffs);
+  applyDiffMarks(); // removed rows have a height too
   addRemarkBar();
   state.headings = data.headings; // each carries its source line, for the jump into edit
   renderOutline(data.headings);
@@ -3802,6 +3918,7 @@ function connectEvents(rel) {
   events.onmessage = (event) => {
     const message = JSON.parse(event.data);
     if (message.type === 'comments-changed') return onCommentsChanged();
+    if (message.type === 'diffs-changed') return onDiffsChanged();
     if (message.path !== state.path) return;
 
     // A rename is a deletion as far as the watcher can tell, and our own rename

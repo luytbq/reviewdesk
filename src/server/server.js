@@ -10,6 +10,8 @@ import { anchorLine } from '../comments/anchor.js';
 import { passageChange } from '../comments/change.js';
 import { CommentConflict, CommentStore, OUTCOMES } from '../comments/store.js';
 import { CommentFileError } from '../shared/comment-file.js';
+import { marksOf } from '../shared/unified-diff.js';
+import { DiffStore } from '../diffs/store.js';
 import { PathError, isContained, safeResolve, toNative, toPosix } from '../workspace/paths.js';
 import { configDir } from '../plugins/config.js';
 import { ROUTE_BODY_LIMIT } from '../plugins/loader.js';
@@ -281,6 +283,14 @@ export function createApp({
     clearTreeCache();
     for (const res of streams) res.write(`data: ${JSON.stringify({ type: 'comments-changed' })}\n\n`);
   });
+  // Diffs are pushed by plugins; without any, the store stays empty.
+  const diffs = plugins?.diffs ?? new DiffStore({ resolve: () => Promise.reject(new Error('no plugins')) });
+  const stopDiffs = diffs.onChange(() => {
+    for (const res of streams) res.write(`data: ${JSON.stringify({ type: 'diffs-changed' })}\n\n`);
+  });
+  /** The open document's diffs, each checked against the text being served. */
+  const diffsOf = (rel, text) =>
+    diffs.of(rel).map(({ id, label, note, hunks }) => ({ id, label, note, ...marksOf(hunks, text) }));
   const relOf = (abs) => toPosix(path.relative(root, abs));
 
   // The configuration directory holds the plugin list: a page that could write
@@ -373,6 +383,7 @@ export function createApp({
       type: type.id,
       editable: type.editable,
       ...(await storedComments(relOf(abs), buf.toString('utf8'), type)),
+      diffs: diffsOf(relPosix, buf.toString('utf8')),
       mtime: stat.mtimeMs,
       version: versionOf(buf),
     });
@@ -1251,6 +1262,8 @@ export function createApp({
 
       if (pathname === '/api/search') return await handleSearch(res, url.searchParams.get('q') ?? '');
 
+      if (pathname === '/api/diffs') return sendJson(res, 200, { files: diffs.list() });
+
       if (pathname === '/api/config') return sendJson(res, 200, {
           readOnly,
           auth: auth !== null,
@@ -1292,6 +1305,7 @@ export function createApp({
   server.on('close', () => {
     watcher.close();
     stopComments();
+    stopDiffs();
   });
   return server;
 }

@@ -24,6 +24,8 @@ rdk plugin enable claude      # turn on a plugin that ships with reviewdesk
 rdk plugin help               # every command
 ```
 
+rdk plugin enable git marks, inside each file, what changed since the last commit and since the base branch (the option base, else origin/HEAD, main or master), for every git repo at the served folder or two levels under it; a picker above the document chooses which. Files with changes are listed under Changes in the explorer.
+
 A plugin runs with every right reviewdesk has, so add and enable only code you trust. You can also edit the list by hand: set enabled, or reorder it, since when two plugins open the same kind of file the one listed later wins. To replace the shipped CSV view, add your plugin (it goes last) or set csv's enabled to false. The list is kept in plugins.json in reviewdesk's configuration directory (~/.config/reviewdesk on Linux, ~/Library/Application Support/reviewdesk on macOS, %APPDATA%\reviewdesk on Windows), which reviewdesk never serves.
 
 - What it does and refuses to do: [docs/principles.md](docs/principles.md)

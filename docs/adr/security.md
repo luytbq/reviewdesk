@@ -117,6 +117,12 @@ An editor supplied by a plugin only hands the new text to the core. The core sav
 
 Why: a malicious file that takes over the view parsing it could otherwise rewrite itself without the user knowing.
 
+### A pushed diff never becomes markup
+
+Status: Accepted
+
+A diff comes from a plugin and may quote anything a file ever held. The page puts a removed line's text in a data attribute drawn by css and a label in an option's text, never in innerHTML. The core accepts a diff only for a path that passes safeResolve and that a file type opens as text, so a secret file refused by the registry gets no diff either, and /api/diffs lists only such paths.
+
 ### Content taken from a document is untrusted for every plugin
 
 Status: Accepted
