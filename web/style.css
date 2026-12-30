@@ -712,7 +712,8 @@ body {
   font-weight: 600;
 }
 
-#tree a.file.selected {
+#tree a.file.selected,
+#changes a.change-file.selected {
   background-color: var(--accent-bg);
   box-shadow: inset 3px 0 0 var(--accent);
 }

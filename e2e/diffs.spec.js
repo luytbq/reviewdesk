@@ -174,3 +174,38 @@ test('"✓ Done" on a group and "Done reviewing" on a file hide diffs and say th
     stop();
   }
 });
+
+test('ctrl- and shift-click select rows of Changes without opening them, and "Done reviewing N files" acts on the selection', async ({ page }) => {
+  for (const name of ['a.go', 'b.go', 'c.go']) {
+    await saveOnDisk(app.root, name, SOURCE);
+    await app.plugins.diffs.set(name, 'head', HEAD.replaceAll('shop.go', name), { label: 'Since last commit' });
+  }
+  const stop = app.plugins.diffs.setDone(null, ({ baseline, paths }) => {
+    for (const rel of paths) app.plugins.diffs.clear(rel, baseline);
+  });
+  try {
+    await page.goto(`${app.base}/?path=README.md`);
+    const head = page.locator('#changes .change-group').first().locator('a.change-file');
+    await expect(head).toHaveText(['a.go', 'b.go', 'c.go', 'shop.go']);
+
+    await head.nth(0).click({ modifiers: ['ControlOrMeta'] });
+    await head.nth(2).click({ modifiers: ['Shift'] });
+    await expect(page.locator('#changes a.change-file.selected')).toHaveText(['a.go', 'b.go', 'c.go']);
+    expect(new URL(page.url()).searchParams.get('path')).toBe('README.md');
+    await head.nth(1).click({ modifiers: ['ControlOrMeta'] });
+    await expect(page.locator('#changes a.change-file.selected')).toHaveText(['a.go', 'c.go']);
+
+    await head.nth(2).click({ button: 'right' });
+    await page.locator('#ctx-menu button', { hasText: 'Done reviewing 2 files' }).click();
+    await expect(page.locator('#banner')).toContainText('Hid 2 diffs. Files are not changed.');
+    await expect(page.locator('#changes .change-group').first().locator('a.change-file')).toHaveText(['b.go', 'shop.go']);
+    await expect(page.locator('#changes a.change-file.selected')).toHaveCount(0);
+    // pushed again, a file comes back unselected
+    await app.plugins.diffs.set('a.go', 'head', HEAD.replaceAll('shop.go', 'a.go'), { label: 'Since last commit' });
+    await expect(page.locator('#changes .change-group').first().locator('a.change-file')).toHaveText(['a.go', 'b.go', 'shop.go']);
+    await expect(page.locator('#changes a.change-file.selected')).toHaveCount(0);
+  } finally {
+    stop();
+    for (const name of ['a.go', 'b.go', 'c.go']) app.plugins.diffs.clear(name);
+  }
+});

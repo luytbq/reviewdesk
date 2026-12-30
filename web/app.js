@@ -1410,6 +1410,7 @@ async function loadChanges() {
         link.href = urlFor(rel, null);
         link.dataset.path = rel;
         link.dataset.group = String(index);
+        link.dataset.baseline = g.baseline;
         link.textContent = root ? rel.slice(root.length + 1) : rel;
         link.title = rel;
         link.classList.toggle('active', rel === state.path);
@@ -1418,7 +1419,56 @@ async function loadChanges() {
       return box;
     }),
   );
+  const shown = new Set(changeRows().map(changeKey));
+  for (const key of changeSelected) if (!shown.has(key)) changeSelected.delete(key);
+  paintChangeSelection();
 }
+
+// The Changes block has its own selection: a file pushed under two baselines is
+// two rows, and "Done reviewing" acts on a file under one baseline.
+const changeSelected = new Set();
+let changeAnchor = null;
+const changeKey = (link) => JSON.stringify([link.dataset.path, link.dataset.baseline]);
+const changeItem = (key) => {
+  const [path, baseline] = JSON.parse(key);
+  return { path, baseline };
+};
+/** Only rows of a group whose plugin takes "Done reviewing": a selection has nothing else to act on. */
+const changeRows = () => [...changesListEl.querySelectorAll('a.change-file')].filter((link) => changeGroups[Number(link.dataset.group)]?.done);
+
+function paintChangeSelection() {
+  for (const link of changesListEl.querySelectorAll('a.change-file')) link.classList.toggle('selected', changeSelected.has(changeKey(link)));
+}
+
+function clearChangeSelection() {
+  if (changeSelected.size === 0) return;
+  changeSelected.clear();
+  paintChangeSelection();
+}
+
+/** Ctrl (Cmd on a Mac) toggles one row, shift takes every row between the anchor and this one. */
+function selectChangeFromClick(link, event) {
+  const key = changeKey(link);
+  if (event.shiftKey) {
+    const rows = changeRows().map(changeKey);
+    const from = rows.indexOf(changeAnchor);
+    const to = rows.indexOf(key);
+    if (!(event.ctrlKey || event.metaKey)) changeSelected.clear();
+    if (from === -1) changeSelected.add(key);
+    else for (let i = Math.min(from, to); i <= Math.max(from, to); i++) changeSelected.add(rows[i]);
+  } else {
+    if (changeSelected.has(key)) changeSelected.delete(key);
+    else changeSelected.add(key);
+    changeAnchor = key;
+  }
+  paintChangeSelection();
+}
+
+addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || changeSelected.size === 0) return;
+  if (!menuEl.hidden || event.target.closest?.('input, textarea')) return;
+  clearChangeSelection();
+});
 
 let changeGroups = [];
 
@@ -1445,13 +1495,25 @@ changesListEl.addEventListener('contextmenu', (event) => {
   const group = link && changeGroups[Number(link.dataset.group)];
   if (!group?.done || state.readOnly) return;
   event.preventDefault();
-  openMenu(event.clientX, event.clientY, [{ label: 'Done reviewing', run: () => doneReviewing([{ path: link.dataset.path, baseline: group.baseline }]) }]);
+  const key = changeKey(link);
+  if (!changeSelected.has(key)) clearChangeSelection();
+  const items = changeSelected.size > 1 ? [...changeSelected].map(changeItem) : [{ path: link.dataset.path, baseline: group.baseline }];
+  const label = items.length > 1 ? `Done reviewing ${items.length} files` : 'Done reviewing';
+  openMenu(event.clientX, event.clientY, [{ label, run: () => doneReviewing(items) }]);
 });
 
 changesListEl.addEventListener('click', (event) => {
   const link = event.target.closest('a.change-file');
-  if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (!link || event.button !== 0 || event.altKey) return;
+  const modified = event.metaKey || event.ctrlKey || event.shiftKey;
+  if (modified && !state.readOnly && changeGroups[Number(link.dataset.group)]?.done) {
+    event.preventDefault();
+    return selectChangeFromClick(link, event);
+  }
+  if (modified) return;
   event.preventDefault();
+  clearChangeSelection();
+  changeAnchor = changeKey(link);
   openTreeLink(link);
 });
 
