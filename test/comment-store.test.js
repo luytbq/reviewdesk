@@ -216,6 +216,27 @@ test('a comment marked fixed whose passage did not change is flagged', async (t)
   assert.equal((await doc()).comments[0].unchanged, false);
 });
 
+test('a passage lost after the document moved under it is placed, and compared, where it really was', async (t) => {
+  const { root, call, doc } = await start(t);
+  const write = (lines) => fs.writeFile(path.join(root, 'd.csv'), `${lines.join('\n')}\n`);
+  const rows = ['h', 'r2', 'r3', 'passage', 'r5', 'r6', 'r7', 'r8', 'r9'];
+  await write(rows);
+  const { version } = await doc();
+  const { id } = (await call('POST', '/api/comments', { path: 'd.csv', line: 4, quote: 'passage', text: 'why?', version })).json;
+
+  // Rows come in above it while a page looks on, so the location follows; then they go, and the passage with them.
+  await write(['h', 'n1', 'n2', 'n3', 'n4', ...rows.slice(1)]);
+  assert.equal((await doc()).comments[0].line, 8);
+  await write(rows.with(3, 'rewritten'));
+  await call('POST', `/api/comments/${id}/resolve`, { outcome: 'fixed' });
+
+  const [comment] = (await doc()).comments;
+  assert.equal(comment.line, 4);
+  assert.equal(comment.unchanged, false);
+  const change = (await call('GET', `/api/comments/${id}/change`)).json;
+  assert.deepEqual(change.hunks[0].lines.filter((l) => l.kind !== ' ').map((l) => l.kind + l.text), ['-passage', '+rewritten']);
+});
+
 test('every lock of a write guards resolve, accept and reopen', async (t) => {
   const { call, add, doc } = await start(t);
   const { id } = (await add()).json;

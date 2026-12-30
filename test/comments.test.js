@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { anchorLine } from '../src/comments/anchor.js';
-import { passageChange } from '../src/comments/change.js';
+import { followLine, passageChange } from '../src/comments/change.js';
 import { diffLines } from '../src/shared/line-diff.js';
 import { shortenQuote } from '../web/comments.js';
 
@@ -60,4 +60,14 @@ test('the change shown for a comment is the hunks around its passage, and says w
   assert.equal(elsewhere.unchanged, true);
   assert.equal(elsewhere.hunks.length, 1, 'three lines away is still shown');
   assert.equal(passageChange(before, before, { line: 3, quote: 'three' }).unchanged, true);
+});
+
+test('a line is followed into the next version: moved, rewritten, and deleted', () => {
+  const before = 'a\nb\nc\nd\ne\n';
+  assert.equal(followLine(before, 'new\nnew\na\nb\nc\nd\ne\n', 3), 5);
+  assert.equal(followLine(before, 'a\nb\nC\nd\ne\n', 3), 3);
+  assert.equal(followLine(before, 'a\nb\nd\ne\n', 3), 2);
+  assert.equal(followLine(before, 'a\nX\nd\ne\n', 3), 2);
+  assert.equal(followLine(before, 'c\nd\ne\n', 1), 1);
+  assert.equal(followLine(before, before, 4), 4);
 });

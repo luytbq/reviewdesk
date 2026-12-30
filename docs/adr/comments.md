@@ -66,11 +66,21 @@ Consequences: the parser is line based, touches no DOM, and is shared by the ser
 
 Status: Accepted
 
-When the quote occurs more than once, the occurrence nearest the line hint wins. When the quote is not found, the comment is unanchored and never deleted: its card stands under the block its line hint falls in, showing the quote it had. An open comment is labelled "This passage changed", since somebody else's edit took its passage; a handled one is not, since the edit that handled it is what took the passage, and its quote reads "Was: ...". While running, the core updates the line hint to where the comment re-anchored. The version tells whether the document changed since the comment was made, in which case the line hint is no longer trusted.
+When the quote occurs more than once, the occurrence nearest the line hint wins. When the quote is not found, the comment is unanchored and never deleted: its card stands at the line that took the passage's place, showing the quote it had. That line comes from following the passage through the line diff between the comment-time snapshot and the document now; the line hint, which stopped following the document when the quote was last found, is used only when the snapshot is gone. An open comment is labelled "This passage changed", since somebody else's edit took its passage; a handled one is not, since the edit that handled it is what took the passage, and its quote reads "Was: ...". While running, the core updates the line hint to where the comment re-anchored. The version tells whether the document changed since the comment was made, in which case the line hint is no longer trusted.
 
 Built so far: the server anchors (src/comments/anchor.js) every time it serves a document's comments, and moves the line hint without telling the open pages, since they are being served that document at that moment; under --read-only it moves nothing. The quote is the rendered text, so the search ignores whitespace and the marks * _ ` ~, and a long quote shortened to its two ends around " … " is found by its first end. A new comment is anchored the same way, so a document that changed since the page rendered it still takes a comment whose quote is in it; one whose quote is gone is a 409.
 
 Why: adding a prefix and suffix around the quote, as the W3C Web Annotation model does, makes the file heavier, and the line hint already tells duplicate quotes apart.
+
+## Cards stand in a column right of the document when there is room
+
+Status: Accepted
+
+In a document pane at least 900px wide, the comment cards stand in a 300px column on the right of the document, inside the same scroller, each level with its passage. Cards that would overlap are pushed down in passage order. In a narrower pane, a phone included, each card is a block under its passage. The column takes width only from a document that has comments, and when it comes or goes the passage being read stays where it was on screen.
+
+Why: cards between the paragraphs break up the text being reviewed, more so after a round in which every comment has a reply. A column always reserved would cost width in every document without comments. Below 900px the text needs the width more than the cards do.
+
+Consequences: a card pushed down by the ones above it is no longer level with its passage; picking it in the Comments tab scrolls to the card itself when it is more than half a pane away.
 
 ## A comment goes through open, handled, closed and reopened
 

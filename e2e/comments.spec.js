@@ -445,6 +445,99 @@ test('Show change puts the lines of the passage before and after the fix under t
   await expect(change).toHaveCount(0);
 });
 
+test.describe('in a wide window', () => {
+  test.use({ viewport: { width: 1700, height: 900 } });
+
+  /** The box of each card and of the text, and the top of each marked passage. */
+  const layout = (page) =>
+    page.evaluate(() => {
+      const box = (el) => {
+        const { top, bottom, left, right } = el.getBoundingClientRect();
+        return { top, bottom, left, right };
+      };
+      return {
+        cards: [...document.querySelectorAll('#doc .rd-comment')].map(box),
+        text: box(document.querySelector('#doc p, #doc table')),
+        doc: box(document.getElementById('doc')),
+        marks: [...CSS.highlights.get('rd-comment')].map((r) => r.getBoundingClientRect().top),
+      };
+    });
+
+  test('cards stand in a column right of the text, level with their passages and never over each other', async ({ page }) => {
+    await plant('review.md', [[3, 'First paragraph', 'one'], [3, 'weak claim', 'two\nlines'], [51, 'Filler 20.', 'far below']]);
+    await open(page);
+    await expect(cards(page)).toHaveCount(3);
+    const { cards: boxes, text, doc, marks } = await layout(page);
+    for (const box of boxes) {
+      expect(box.left).toBeGreaterThanOrEqual(text.right);
+      expect(box.right).toBeLessThanOrEqual(doc.right);
+    }
+    expect(Math.abs(boxes[0].top - marks[0])).toBeLessThan(2);
+    expect(boxes[1].top).toBeGreaterThan(boxes[0].bottom);
+    expect(Math.abs(boxes[2].top - marks[2])).toBeLessThan(2);
+  });
+
+  test('a card that grows pushes the next one down, and a narrow window puts them back under the text', async ({ page }) => {
+    await plant('review.md', [[3, 'First paragraph', 'one'], [3, 'weak claim', 'two']]);
+    await open(page);
+    await expect(cards(page)).toHaveCount(2);
+    await cards(page).first().evaluate((el) => (el.querySelector('.rd-comment-text').textContent = 'x\n'.repeat(12)));
+    await expect.poll(async () => {
+      const { cards: [a, b] } = await layout(page);
+      return b.top - a.bottom;
+    }).toBeGreaterThan(0);
+
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await expect(page.locator('#doc.rd-comment-column')).toHaveCount(0);
+    const { cards: [card], text } = await layout(page);
+    expect(card.left).toBe(text.left);
+    expect(card.top).toBeGreaterThanOrEqual(text.bottom);
+  });
+
+  test('a stack of cards longer than the document can be scrolled to its end', async ({ page }) => {
+    await plant('review.md', Array.from({ length: 12 }, (_, i) => [79, 'Filler 34.', `${i}\n`.repeat(10).trim()]));
+    await open(page);
+    await expect(cards(page)).toHaveCount(12);
+    await page.evaluate(() => (document.getElementById('content').scrollTop = 1e6));
+    const { cards: boxes, doc } = await layout(page);
+    expect(boxes.at(-1).bottom).toBeLessThan(doc.bottom);
+  });
+
+  test('a card on a table row leaves no row behind', async ({ page }) => {
+    await saveOnDisk(root, 'review.md', '| a | b |\n|---|---|\n| one | x |\n| two | y |\n');
+    await plant('review.md', [[3, 'one', 'which?']]);
+    await page.goto(`${base}/?path=review.md`);
+    await expect(cards(page)).toHaveCount(1);
+    const gap = await page.evaluate(() => {
+      const [first, , second] = document.querySelectorAll('#doc tbody tr');
+      return second.getBoundingClientRect().top - first.getBoundingClientRect().bottom;
+    });
+    expect(gap).toBeLessThan(2);
+    const { cards: [card], marks: [mark] } = await layout(page);
+    expect(Math.abs(card.top - mark)).toBeLessThan(2);
+  });
+
+  test('the first comment brings the column without moving the passage being read', async ({ page }) => {
+    const long = Array.from({ length: 40 }, (_, i) => `Entry ${i}. ${'words that wrap at the width of the pane '.repeat(9)}`).join('\n\n');
+    await saveOnDisk(root, 'review.md', `# Review\n\n${long}\n`);
+    await page.goto(`${base}/?path=review.md`);
+    await expect(page.locator('#doc p')).toHaveCount(40);
+    await scrollPart(page, 0.5);
+    await spySettled(page);
+    const top = () =>
+      page.evaluate(() => {
+        const pane = document.getElementById('content').getBoundingClientRect();
+        window.reading ??= [...document.querySelectorAll('#doc p')].find((p) => p.getBoundingClientRect().top >= pane.top).dataset.line;
+        return document.querySelector(`#doc p[data-line="${window.reading}"]`).getBoundingClientRect().top;
+      });
+    const before = await top();
+    const entry = await page.evaluate(() => document.querySelector(`#doc p[data-line="${window.reading}"]`).textContent.split('.')[0]);
+    await comment(page, `${entry}.`, 'why?');
+    await expect(cards(page)).toHaveCount(1);
+    expect(Math.abs((await top()) - before)).toBeLessThan(2);
+  });
+});
+
 test.describe('on a touchscreen', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 

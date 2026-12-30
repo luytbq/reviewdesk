@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createAuth, createTokenAuth } from './auth.js';
 import { anchorLine } from '../comments/anchor.js';
-import { passageChange } from '../comments/change.js';
+import { followLine, passageChange } from '../comments/change.js';
 import { CommentConflict, CommentStore, OUTCOMES } from '../comments/store.js';
 import { CommentFileError } from '../shared/comment-file.js';
 import { marksOf } from '../shared/unified-diff.js';
@@ -404,7 +404,7 @@ export function createApp({
         // line is the source line the page starts its own search from.
         const hint = fileTypes.lineOf(type, text, comment.location);
         const line = anchorLine(text, { hint, quote: comment.quote });
-        comment.line = line ?? hint;
+        comment.line = line ?? (await lostLine(type, text, comment)) ?? hint;
         if (line === null) continue;
         const location = fileTypes.locationOf(type, text, line);
         if (comment.location === location) continue;
@@ -428,9 +428,26 @@ export function createApp({
     }
   }
 
-  /** Where a comment's passage stands in `before`, the snapshot it was made against. */
+  /**
+   * Where a comment's passage stands in `before`, the snapshot it was made
+   * against. The location follows the document as it changes, so in the
+   * snapshot it is only a hint and the quote has to be looked for.
+   */
   function passageOf(type, before, comment) {
-    return { line: type ? fileTypes.lineOf(type, before, comment.location) : null, quote: comment.quote };
+    const hint = type ? fileTypes.lineOf(type, before, comment.location) : null;
+    return { line: anchorLine(before, { hint: hint ?? 1, quote: comment.quote }) ?? hint, quote: comment.quote };
+  }
+
+  /**
+   * The line now standing where a passage that is gone used to be, or null
+   * without its snapshot. The location cannot say: it stopped following the
+   * document when the quote was last found, and lines have moved since.
+   */
+  async function lostLine(type, text, comment) {
+    const before = await comments.readSnapshot(comment.version);
+    if (before === null) return null;
+    const { line } = passageOf(type, before, comment);
+    return line === null ? null : followLine(before, text, line);
   }
 
   function commentProblem(err) {

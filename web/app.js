@@ -2419,6 +2419,8 @@ tocEl.addEventListener('click', (event) => {
 function showNotice(html) {
   docEl.innerHTML = `<div class="notice">${html}</div>`;
   tocEl.replaceChildren();
+  placedCards = [];
+  layoutComments();
   renderCommentList([]);
   state.activeId = null;
   state.viewVersion = null; // nothing rendered, so no change event is old news
@@ -2536,6 +2538,7 @@ async function loadFile(
   // phone it covers the document they just asked for. Out of flow, so it moves no
   // geometry and the capture below is unaffected.
   closeDrawer();
+  const held = restoreTop !== null && rel === state.path ? blockAtTop() : null;
   if (capture) capturePosition(); // snapshot the file we are leaving, while state.path still names it
 
   // Opening a document is always a return to view mode. Note this runs after the
@@ -2594,10 +2597,14 @@ async function loadFile(
   if (token !== loadToken) return;
 
   highlightStoredComments(); // paints ranges, moves nothing
+  layoutComments(); // diagrams have their height by now, so the cards stand where they stay
   if (data.commentsError) showBanner(data.commentsError, [{ label: 'Dismiss', run: hideBanner }]);
 
   // 5. only now, scroll
-  if (restoreTop !== null) contentEl.scrollTop = restoreTop;
+  if (restoreTop !== null) {
+    contentEl.scrollTop = restoreTop;
+    holdBlock(held);
+  }
   else applyScroll(rel, targetId, restoreRatio);
   if (targetLine !== null) scrollToSourceLine(targetLine); // a search hit: its line, not just its section
 
@@ -3547,7 +3554,7 @@ let storedMarks = []; // what marked becomes for a document whose comments are i
 
 /**
  * A card for each comment in the comment file, under the block its quote is
- * found in. When the quote occurs more than once, the occurrence nearest the
+ * found in; layoutComments moves it to the column where there is room. When the quote occurs more than once, the occurrence nearest the
  * line it was made on wins. One whose quote is gone stands under the block its
  * line hint falls in, with the quote it had: a handled one lost it to the edit
  * that handled it, an open one to somebody else's, which is what the label warns of.
@@ -3557,6 +3564,7 @@ let storedMarks = []; // what marked becomes for a document whose comments are i
  */
 function renderStoredComments(comments) {
   storedMarks = [];
+  placedCards = [];
   const squash = (s) => s.replace(/\s+/g, '');
   const nodes = [];
   const starts = [];
@@ -3638,6 +3646,7 @@ function renderStoredComments(comments) {
     let holder = card;
     if (block.localName === 'tr') {
       holder = document.createElement('tr');
+      holder.className = 'rd-comment-row';
       const cell = document.createElement('td');
       cell.colSpan = block.cells.length;
       cell.append(card);
@@ -3667,6 +3676,7 @@ function renderStoredComments(comments) {
       card.prepend(label);
       cards.push(card);
       whole.push(card);
+      placedCards.push({ card, range: null, block: null });
       continue;
     }
     const card = commentCard(comment, range === null);
@@ -3678,17 +3688,113 @@ function renderStoredComments(comments) {
       label.textContent = `${comment.status ? WAS_LABEL : LOST_LABEL}: ${comment.quote}`;
       card.prepend(label);
       const block = blockAtLine(lineHintOf(comment));
+      placedCards.push({ card, range: null, block });
       if (block) putUnder(block, card);
       else lost.push(card);
       continue;
     }
 
     storedMarks.push({ card, range });
-    putUnder(range.endContainer.parentElement.closest('[data-line]') ?? docEl.lastElementChild, card);
+    const block = range.endContainer.parentElement.closest('[data-line]') ?? docEl.lastElementChild;
+    placedCards.push({ card, range, block });
+    putUnder(block, card);
   }
   docEl.prepend(...whole, ...lost);
+  layoutComments();
+  cardSizes.disconnect();
+  for (const card of cards) cardSizes.observe(card);
   // The list reads in page order, not in the order the comments were made.
   renderCommentList(cards.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)));
+}
+
+// The comment column ---
+
+const COLUMN_MIN_WIDTH = 900; // narrower than this, the text needs the width more than the cards do
+const CARD_GAP = 8;
+
+let placedCards = []; // { card, range, block }: what each card stands beside, both null for the top
+
+/**
+ * Where the pane is wide enough, the cards stand in a column on the right of
+ * the document, each level with its passage or right below the card before it.
+ * They stay where they are in the DOM and only their box moves, so everything
+ * that walks #doc sees the same document either way; in a narrow pane they are
+ * blocks under the passage. The column takes width only from a document that
+ * has comments.
+ */
+function layoutComments() {
+  const wide = placedCards.length > 0 && contentEl.clientWidth >= COLUMN_MIN_WIDTH;
+  docEl.classList.toggle('rd-comment-column', wide);
+  if (!wide) {
+    docEl.style.removeProperty('--rd-column-overrun');
+    for (const { card } of placedCards) card.removeAttribute('style');
+    return;
+  }
+
+  const doc = docEl.getBoundingClientRect();
+  const style = getComputedStyle(docEl);
+  const top = doc.top + parseFloat(style.paddingTop);
+  const levelOf = ({ range, block }) => {
+    for (const source of [range, block]) {
+      const box = source?.getBoundingClientRect();
+      if (box?.height > 0) return box.top;
+    }
+    return top;
+  };
+
+  // Every read before the first write, so many cards cost one layout.
+  const boxes = placedCards
+    .filter(({ card }) => card.offsetParent !== null) // not inside a closed <details>
+    .map((placed) => {
+      const parent = placed.card.offsetParent;
+      const origin = parent.getBoundingClientRect();
+      return {
+        card: placed.card,
+        level: levelOf(placed),
+        height: placed.card.offsetHeight,
+        originTop: origin.top + parent.clientTop - parent.scrollTop,
+        originLeft: origin.left + parent.clientLeft - parent.scrollLeft,
+      };
+    })
+    .sort((a, b) => a.level - b.level);
+  const left = doc.right - parseFloat(style.paddingRight) + parseFloat(style.getPropertyValue('--rd-column-gap'));
+
+  let free = top;
+  for (const { card, level, height, originTop, originLeft } of boxes) {
+    const at = Math.max(level, free);
+    card.style.top = `${at - originTop}px`;
+    card.style.left = `${left - originLeft}px`;
+    free = at + height + CARD_GAP;
+  }
+  // #doc clips what it paints, so it has to reach past the last card. As
+  // padding, not a minimum height, which would hide the text's own height
+  // changes from the observer below.
+  const textEnd = doc.bottom - parseFloat(style.paddingBottom);
+  docEl.style.setProperty('--rd-column-overrun', `${Math.max(0, Math.ceil(free - textEnd))}px`);
+}
+
+// Whatever moves a passage changes the height of the text or of a card, except
+// two <details> trading places, which the toggle covers.
+new ResizeObserver(layoutComments).observe(docEl);
+const cardSizes = new ResizeObserver(layoutComments);
+docEl.addEventListener('toggle', layoutComments, true);
+
+/** The first block in view and where it stands, to be put back by holdBlock. */
+function blockAtTop() {
+  if (contentEl.hidden) return null;
+  const paneTop = contentEl.getBoundingClientRect().top;
+  for (const el of docEl.querySelectorAll('[data-line]')) {
+    const { top } = el.getBoundingClientRect();
+    if (top >= paneTop) return { line: el.dataset.line, top, column: docEl.classList.contains('rd-comment-column') };
+  }
+  return null;
+}
+
+/** The column coming or going rewraps the text, so the same scrollTop would show another passage. */
+function holdBlock(held) {
+  if (!held || held.column === docEl.classList.contains('rd-comment-column')) return;
+  const el = docEl.querySelector(`[data-line="${held.line}"]`);
+  if (el) contentEl.scrollTop += el.getBoundingClientRect().top - held.top;
 }
 
 /** A comment's line hint as a 0-based source line, the way data-line counts. */
@@ -3812,11 +3918,13 @@ function renderCommentList(cards) {
   );
 }
 
-/** To the passage, with its card right below; to the card when nothing is marked. */
+/** To the passage, with its card below or beside it; to the card when nothing is marked or it was pushed far down the column. */
 function jumpToComment(card) {
   for (let el = card.closest('details'); el; el = el.parentElement.closest('details')) el.open = true;
 
-  const target = marked.find((m) => m.card === card)?.range ?? card;
+  const range = marked.find((m) => m.card === card)?.range;
+  const far = range && card.getBoundingClientRect().top - range.getBoundingClientRect().top > contentEl.clientHeight / 2;
+  const target = range && !far ? range : card;
   const offset = target.getBoundingClientRect().top - contentEl.getBoundingClientRect().top;
 
   // Same bargain as jumpTo: no flicker on the way, one recompute on arrival.

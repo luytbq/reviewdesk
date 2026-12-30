@@ -1200,6 +1200,28 @@ body > #ctx-menu button:focus-visible {
   font-size: 13px;
 }
 
+/* With room beside the text the cards leave the flow for a column on the right;
+   layoutComments in app.js decides when, and sets each card's top and left. */
+#doc.rd-comment-column {
+  --rd-column-width: 300px;
+  --rd-column-gap: 20px;
+  position: relative;
+  padding-right: calc(var(--rd-column-width) + var(--rd-column-gap) + 16px);
+  padding-bottom: max(60vh, calc(var(--rd-dock-h, 0px) + var(--rd-column-overrun, 0px) + 32px));
+}
+
+#doc.rd-comment-column .rd-comment {
+  position: absolute;
+  width: var(--rd-column-width);
+  margin: 0;
+}
+
+/* The row a card sits in, in a table, holds nothing once the card has left it. */
+#doc.rd-comment-column .rd-comment-row,
+#doc.rd-comment-column .rd-comment-row > td {
+  display: contents;
+}
+
 body > #composer .composer-quote {
   overflow: hidden;
   margin: 0 0 4px;
