@@ -17,7 +17,8 @@ const INDEX = 'index.json';
  */
 export function createReview(api, folder) {
   const dir = path.join(folder, 'diffs');
-  // one entry per repo and baseline: { repo, baseline, label, note, copy, paths }
+  // one entry per repo and baseline: { repo, baseline, label, note, copy, paths, done }
+  // done: the page paths the reader is done reviewing, left out of a restore
   let entries = [];
   let queue = Promise.resolve();
   const serial = (job) => {
@@ -33,12 +34,13 @@ export function createReview(api, folder) {
   };
 
   /** Push every file of `text` under its root; resolves to the pushed paths and the skipped ones. */
-  async function push(repo, baseline, text, { label, note }) {
+  async function push(repo, baseline, text, { label, note, done = [] }) {
     const root = await api.roots.add(repo);
     const pushed = [];
     const skipped = [];
     for (const part of splitPatch(text)) {
       const rel = `${root}/${part.path}`;
+      if (done.includes(part.path)) continue;
       try {
         await api.diffs.set(rel, baseline, part.diff, { label, note });
         pushed.push(rel);
@@ -119,6 +121,20 @@ export function createReview(api, folder) {
             api.log.warn(`cannot show the review of ${entry?.repo} again: ${err.message}`);
           }
         }
+        await save();
+      }),
+
+    /** "Done reviewing" from the page: hide those files; a push with none left goes like rdk_clear_diff. */
+    done: ({ baseline, paths }) =>
+      serial(async () => {
+        for (const entry of entries.filter((e) => e.baseline === baseline)) {
+          const mine = (entry.paths ?? []).filter((rel) => paths.includes(rel));
+          if (mine.length === 0) continue;
+          for (const rel of mine) api.diffs.clear(rel, baseline);
+          entry.paths = entry.paths.filter((rel) => !mine.includes(rel));
+          entry.done = [...(entry.done ?? []), ...mine.map((rel) => rel.slice(entry.root.length + 1))];
+        }
+        await drop(entries.filter((e) => e.baseline === baseline && e.paths.length === 0));
         await save();
       }),
 

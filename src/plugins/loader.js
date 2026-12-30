@@ -662,6 +662,13 @@ export async function loadPlugins(specs, {
         plugin.subscriptions.push(sub);
         return sub;
       },
+      /** listener({ baseline, paths }) when the reader is done reviewing some of this plugin's diffs. */
+      onDone(listener) {
+        if (typeof listener !== 'function') throw new Error('onDone takes a function');
+        const sub = disposable(store.setDone(manifest.name, listener));
+        plugin.subscriptions.push(sub);
+        return sub;
+      },
     });
   }
 

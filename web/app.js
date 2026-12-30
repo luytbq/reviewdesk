@@ -10,6 +10,7 @@ const openRightBtn = document.getElementById('open-right');
 const treeEl = document.getElementById('tree');
 const changesEl = document.getElementById('changes');
 const changesListEl = document.getElementById('changes-list');
+const changesDoneAllEl = document.getElementById('changes-done-all');
 const diffPickEl = document.getElementById('diff-pick');
 const searchEl = document.getElementById('search');
 const searchNameBtn = document.getElementById('search-name');
@@ -1377,21 +1378,75 @@ async function loadChanges() {
     return;
   }
   if (!res.ok) return;
-  const { files } = await res.json();
-  changesEl.hidden = files.length === 0;
+  const { groups, roots: added } = await res.json();
+  changeGroups = groups;
+  changesEl.hidden = groups.length === 0;
+  changesDoneAllEl.hidden = state.readOnly || !groups.some((g) => g.done);
   changesListEl.replaceChildren(
-    ...files.map((f) => {
-      const link = document.createElement('a');
-      link.className = 'change-file';
-      link.href = urlFor(f.path, null);
-      link.dataset.path = f.path;
-      link.textContent = f.path;
-      link.title = `${f.path}\n${f.baselines.map((b) => b.label).join(', ')}`;
-      link.classList.toggle('active', f.path === state.path);
-      return link;
+    ...groups.map((g, index) => {
+      const box = document.createElement('div');
+      box.className = 'change-group';
+      const head = document.createElement('div');
+      head.className = 'change-group-head';
+      const name = document.createElement('span');
+      // the root's label heads the group when every file sits under the same added root
+      const roots = new Set(g.paths.map((p) => p.split('/')[0]));
+      const root = roots.size === 1 && added.includes([...roots][0]) ? [...roots][0] : null;
+      name.textContent = root ? `${root} · ${g.label}` : g.label;
+      head.append(name);
+      if (g.done && !state.readOnly) {
+        const done = document.createElement('button');
+        done.type = 'button';
+        done.className = 'change-done';
+        done.textContent = '✓ Done';
+        done.title = 'Done reviewing: hide these diffs. Files are not changed.';
+        done.addEventListener('click', () => doneReviewing(g.paths.map((path) => ({ path, baseline: g.baseline }))));
+        head.append(done);
+      }
+      box.append(head);
+      for (const rel of g.paths) {
+        const link = document.createElement('a');
+        link.className = 'change-file';
+        link.href = urlFor(rel, null);
+        link.dataset.path = rel;
+        link.dataset.group = String(index);
+        link.textContent = root ? rel.slice(root.length + 1) : rel;
+        link.title = rel;
+        link.classList.toggle('active', rel === state.path);
+        box.append(link);
+      }
+      return box;
     }),
   );
 }
+
+let changeGroups = [];
+
+/** "Done reviewing": the plugin that pushed the diffs takes them down. No file is touched. */
+async function doneReviewing(items) {
+  let res;
+  try {
+    res = await fetch(api('api/diffs/done'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) });
+  } catch {
+    return showBanner('Lost the server.', [{ label: 'Dismiss', run: hideBanner }]);
+  }
+  if (!res.ok) return showBanner(`Could not hide the diffs (${res.status}).`, [{ label: 'Dismiss', run: hideBanner }]);
+  const { hidden } = await res.json();
+  showBanner(`Hid ${hidden} ${hidden === 1 ? 'diff' : 'diffs'}. Files are not changed.`, [{ label: 'OK', run: hideBanner }]);
+  onDiffsChanged();
+}
+
+changesDoneAllEl.addEventListener('click', () =>
+  doneReviewing(changeGroups.filter((g) => g.done).flatMap((g) => g.paths.map((path) => ({ path, baseline: g.baseline })))),
+);
+
+changesListEl.addEventListener('contextmenu', (event) => {
+  const link = event.target.closest('a.change-file');
+  const group = link && changeGroups[Number(link.dataset.group)];
+  if (!group?.done || state.readOnly) return;
+  event.preventDefault();
+  openMenu(event.clientX, event.clientY, [{ label: 'Done reviewing', run: () => doneReviewing([{ path: link.dataset.path, baseline: group.baseline }]) }]);
+});
 
 changesListEl.addEventListener('click', (event) => {
   const link = event.target.closest('a.change-file');

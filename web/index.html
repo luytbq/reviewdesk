@@ -73,7 +73,10 @@
 
         <!-- Files a plugin pushed a diff for, whatever folder they sit in. -->
         <section id="changes" hidden aria-label="Changed files">
-          <div class="changes-title">Changes</div>
+          <div class="changes-head">
+            <span class="changes-title">Changes</span>
+            <button id="changes-done-all" type="button" hidden title="Done reviewing every change: hide the diffs. Files are not changed.">✓ Done with all</button>
+          </div>
           <div id="changes-list"></div>
         </section>
 

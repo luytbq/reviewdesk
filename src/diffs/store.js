@@ -22,6 +22,7 @@ export class DiffStore {
   #byPath = new Map();
   #listeners = new Set();
   #fileListeners = new Set();
+  #doneListeners = new Map(); // plugin --> listener({ baseline, paths })
   #dirs = new Map(); // absolute dir --> { watcher, timer, files: Map(abs --> { rel, stamp }) }
 
   /**
@@ -95,6 +96,56 @@ export class DiffStore {
       .filter(([rel]) => this.shows(rel))
       .map(([rel, baselines]) => ({ path: rel, baselines: [...baselines].map(([id, e]) => ({ id, label: e.label })) }))
       .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  /**
+   * What was pushed together, for the Changes block: one group per plugin,
+   * baseline and label, with done true when that plugin takes "Done reviewing".
+   */
+  groups() {
+    const byKey = new Map();
+    for (const [rel, baselines] of this.#byPath) {
+      if (!this.shows(rel)) continue;
+      for (const [id, e] of baselines) {
+        const key = JSON.stringify([e.plugin, id, e.label]);
+        if (!byKey.has(key)) byKey.set(key, { plugin: e.plugin, baseline: id, label: e.label, done: this.#doneListeners.has(e.plugin), paths: [] });
+        byKey.get(key).paths.push(rel);
+      }
+    }
+    const groups = [...byKey.values()];
+    for (const g of groups) g.paths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return groups;
+  }
+
+  /** A plugin's listener for "Done reviewing" on its diffs. */
+  setDone(plugin, listener) {
+    this.#doneListeners.set(plugin, listener);
+    this.#changed();
+    return () => {
+      if (this.#doneListeners.get(plugin) !== listener) return;
+      this.#doneListeners.delete(plugin);
+      this.#changed();
+    };
+  }
+
+  /** Hand each plugin its own [{ path, baseline }]; resolves to how many went to a listener. */
+  async done(items) {
+    const byOwner = new Map(); // plugin --> baseline --> paths
+    for (const { path: rel, baseline } of items) {
+      const owner = this.ownerOf(rel, baseline);
+      if (owner === undefined || !this.#doneListeners.has(owner)) continue;
+      const mine = byOwner.get(owner) ?? new Map();
+      byOwner.set(owner, mine);
+      mine.set(baseline, [...(mine.get(baseline) ?? []), rel]);
+    }
+    let count = 0;
+    for (const [owner, baselines] of byOwner) {
+      for (const [baseline, paths] of baselines) {
+        await this.#doneListeners.get(owner)({ baseline, paths });
+        count += paths.length;
+      }
+    }
+    return count;
   }
 
   onChange(listener) {

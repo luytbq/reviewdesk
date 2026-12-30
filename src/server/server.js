@@ -323,6 +323,24 @@ export function createApp({
   const auth = password === null || password === undefined ? null : createAuth({ password, mount });
   const tokenAuth = auth || token === null || token === undefined ? null : createTokenAuth({ token, mount });
 
+  /** "Done reviewing": each plugin takes its own diffs down. No file is touched, but it wears a write's locks. */
+  async function handleDiffsDone(req, res) {
+    if (readOnly) return sendText(res, 403, 'Read-only.');
+    if (!originAllowed(req)) return sendText(res, 403, 'Forbidden origin');
+    if (!isJson(req)) return sendText(res, 415, 'Expected application/json');
+    let body;
+    try {
+      body = JSON.parse(await readBody(req, 256 * 1024));
+    } catch (err) {
+      if (!(err instanceof BodyTooLarge)) return sendText(res, 400, 'Bad request');
+      sendText(res, 413, 'Body too large');
+      return req.resume();
+    }
+    const items = Array.isArray(body?.items) ? body.items.filter((i) => typeof i?.path === 'string' && typeof i?.baseline === 'string') : null;
+    if (!items) return sendText(res, 400, 'Expected { items: [{ path, baseline }] }');
+    sendJson(res, 200, { hidden: await diffs.done(items) });
+  }
+
   async function handleTree(req, res) {
     const { json, etag } = await getTree(root, fileTypes, () => comments.counts(), roots.mounts);
     if (req.headers['if-none-match'] === etag) {
@@ -1265,6 +1283,7 @@ export function createApp({
         if (pathname === '/api/rename') return await handleRename(req, res);
         if (pathname === '/api/move') return await handleMove(req, res);
         if (pathname === '/api/shutdown') return handleShutdown(req, res);
+        if (pathname === '/api/diffs/done') return await handleDiffsDone(req, res);
         const pluginRoute = hasPlugins && PLUGIN_ROUTE_RE.exec(pathname);
         if (pluginRoute) return await handlePluginRoute(req, res, url, pluginRoute[1], pluginRoute[2]);
         return sendText(res, 405, 'Method not allowed');
@@ -1300,7 +1319,7 @@ export function createApp({
 
       if (pathname === '/api/search') return await handleSearch(res, url.searchParams.get('q') ?? '');
 
-      if (pathname === '/api/diffs') return sendJson(res, 200, { files: diffs.list() });
+      if (pathname === '/api/diffs') return sendJson(res, 200, { files: diffs.list(), groups: diffs.groups(), roots: roots.mounts.map((m) => m.label) });
 
       if (pathname === '/api/config') return sendJson(res, 200, {
           readOnly,

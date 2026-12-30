@@ -216,3 +216,41 @@ test('a comment on a removed line whose text the file still holds elsewhere stay
   assert.match(doc.comments[0].location, /line 6$/);
   assert.equal((await json('/api/file?path=src%2Fapp.go')).comments[0].line, 6);
 });
+
+test('"Done reviewing" hands each plugin its own diffs, offers nothing for a plugin that does not listen, and wears a write\'s locks', async (t) => {
+  const { base, json } = await start(t, [{ dir: await pusher(t, 'mine') }, { dir: await pusher(t, 'deaf') }], {
+    'src/app.go': 'package app\nvar x = 2\n',
+  });
+  const { mine, deaf } = globalThis.__api;
+  const heard = [];
+  mine.diffs.onDone((items) => {
+    heard.push(items);
+    for (const rel of items.paths) mine.diffs.clear(rel, items.baseline);
+  });
+  await mine.diffs.set('src/app.go', 'head', DIFF, { label: 'Uncommitted' });
+  await deaf.diffs.set('src/app.go', 'base:main', DIFF, { label: 'Since main' });
+  assert.deepEqual(
+    (await json('/api/diffs')).groups.map((g) => [g.plugin, g.baseline, g.label, g.done, g.paths]),
+    [['mine', 'head', 'Uncommitted', true, ['src/app.go']], ['deaf', 'base:main', 'Since main', false, ['src/app.go']]],
+  );
+
+  const items = [{ path: 'src/app.go', baseline: 'head' }, { path: 'src/app.go', baseline: 'base:main' }];
+  const { port } = new URL(base);
+  const send = (headers) =>
+    new Promise((resolve, reject) => {
+      const data = JSON.stringify({ items });
+      const req = http.request({ host: '127.0.0.1', port, path: '/api/diffs/done', method: 'POST', headers: { 'Content-Length': Buffer.byteLength(data), ...headers } }, (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => resolve({ status: res.statusCode, body }));
+      });
+      req.on('error', reject);
+      req.end(data);
+    });
+  assert.equal((await send({ 'Content-Type': 'application/json' })).status, 403);
+  assert.equal((await send({ Origin: base, 'Content-Type': 'text/plain' })).status, 415);
+  const done = await send({ Origin: base, 'Content-Type': 'application/json' });
+  assert.deepEqual([done.status, JSON.parse(done.body)], [200, { hidden: 1 }]);
+  assert.deepEqual(heard, [{ baseline: 'head', paths: ['src/app.go'] }]);
+  assert.deepEqual((await json('/api/diffs')).groups.map((g) => g.baseline), ['base:main']);
+});

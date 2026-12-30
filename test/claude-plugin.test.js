@@ -228,3 +228,20 @@ test('a comment on a reviewed repo reaches the dock with the file\'s own path, a
   const batch = JSON.parse(await fs.readFile(path.join(ctx.root, '.orig', `batch-${id}.json`), 'utf8'));
   assert.deepEqual(batch.comments.map((c) => [c.path, c.file, c.removed]), [[`${result.root}/a.go`, path.join(repo, 'a.go'), true]]);
 });
+
+test('"Done reviewing" hides those files of a push, keeps them hidden after a restart, and a push left with none goes', async (t) => {
+  const ctx = await start(t);
+  const { repo, patch } = await repoWithPatch(t, [['a.go', 'var a = 1', 'var a = 2'], ['b.go', 'var b = 1', 'var b = 2']]);
+  const { result } = await callAndWait(ctx, { id: 'd1', type: 'show-diff', repo, patch, baseline: 'head', label: 'Uncommitted' });
+  const [a, b] = result.pushed;
+  assert.equal(ctx.host.diffs.groups()[0].done, true);
+
+  assert.equal(await ctx.host.diffs.done([{ path: a, baseline: 'head' }]), 1);
+  assert.deepEqual(ctx.host.diffs.list().map((f) => f.path), [b]);
+  await ctx.host.deactivate();
+  const again = await ctx.load();
+  assert.deepEqual(again.diffs.list().map((f) => f.path), [b]);
+
+  await again.diffs.done([{ path: b, baseline: 'head' }]);
+  assert.deepEqual([again.diffs.list(), again.roots.mounts], [[], []]);
+});

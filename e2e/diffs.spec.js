@@ -79,8 +79,9 @@ test('the picker switches baseline, turns marks off, and the choice holds on the
 test('the Changes block lists the files with a diff, opens one, and follows a push without a reload', async ({ page }) => {
   await page.goto(`${app.base}/?path=README.md`);
   await expect(page.locator('#diff-pick')).toBeHidden();
-  await expect(page.locator('#changes a.change-file')).toHaveText(['shop.go']);
-  await page.locator('#changes a.change-file').click();
+  // one group per baseline, each listing the file
+  await expect(page.locator('#changes a.change-file')).toHaveText(['shop.go', 'shop.go']);
+  await page.locator('#changes a.change-file').first().click();
   await expect(page).toHaveURL(/path=shop\.go/);
   await expect(lineEl(page, 4)).toHaveClass(/rd-diff-changed/);
 
@@ -140,5 +141,36 @@ test('a root a plugin adds shows in the explorer without a reload, its files ope
     await expect(page.locator(`#tree [data-path="${label}"]`)).toHaveCount(0);
   } finally {
     await fs.rm(repo, { recursive: true, force: true });
+  }
+});
+
+test('"✓ Done" on a group and "Done reviewing" on a file hide diffs and say the files are unchanged; a plugin that does not listen gets no button', async ({ page }) => {
+  await page.goto(`${app.base}/?path=README.md`);
+  await expect(page.locator('#changes .change-group')).toHaveCount(2);
+  await expect(page.locator('#changes .change-done')).toHaveCount(0);
+  await expect(page.locator('#changes-done-all')).toBeHidden();
+  await page.locator('#changes a.change-file').first().click({ button: 'right' });
+  await expect(page.locator('#ctx-menu button', { hasText: 'Done reviewing' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  const stop = app.plugins.diffs.setDone(null, ({ baseline, paths }) => {
+    for (const rel of paths) app.plugins.diffs.clear(rel, baseline);
+  });
+  try {
+    await page.reload();
+    const groups = page.locator('#changes .change-group');
+    await expect(groups.locator('.change-group-head > span')).toHaveText(['Since last commit', 'Since main']);
+    await expect(page.locator('#changes-done-all')).toBeVisible();
+
+    await groups.first().locator('.change-done').click();
+    await expect(page.locator('#banner')).toContainText('Hid 1 diff. Files are not changed.');
+    await expect(groups.locator('.change-group-head > span')).toHaveText(['Since main']);
+    expect(await fs.readFile(path.join(app.root, 'shop.go'), 'utf8')).toBe(SOURCE);
+
+    await groups.first().locator('a.change-file').click({ button: 'right' });
+    await page.locator('#ctx-menu button', { hasText: 'Done reviewing' }).click();
+    await expect(page.locator('#changes')).toBeHidden();
+  } finally {
+    stop();
   }
 });

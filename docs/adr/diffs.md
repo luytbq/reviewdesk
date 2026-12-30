@@ -33,6 +33,16 @@ Why push: only a plugin knows when a change is worth showing (a turn ended, a co
 
 Consequences: a restart of reviewdesk empties the store until the plugins push again. A diff for a document the page has not reloaded since is checked when it is next served.
 
+## The reader says "Done reviewing", and the plugin that pushed the diffs takes them down
+
+Status: Accepted
+
+The Changes block groups its files by what was pushed together: one group per plugin, baseline and label, headed by the label and the root its files are in. A group whose plugin listens offers a "✓ Done" button on its header; each file offers "Done reviewing" on right-click, and the block's header "Done with all". After a click the page says how many diffs it hid and that the files are unchanged, and asks nothing first, since nothing is lost: the code is untouched and the plugin can push again.
+
+The core does not drop the diffs itself, since the plugin that pushed them owns them and may hold more (the Claude plugin keeps copies of patches and roots it added). POST /api/diffs/done { items: [{ path, baseline }] }, under every lock a write wears, hands each plugin its own items through the listener it gave api.diffs.onDone(listener({ baseline, paths })). A diff whose plugin gives no listener has no button: a plugin that recomputes its diffs, like git, would push it again a moment later. The Claude plugin drops the paths, keeps them out of a restore, and when a push has no file left, drops its copy and the roots no push needs, as rdk_clear_diff does.
+
+Why the words: remove, clear, discard, delete, a trash can or a cross next to a list of changes all read as undoing the code, which this never does. The button names the reader's step, not what happens to the diff.
+
 ## A git plugin ships for the bases git knows
 
 Status: Accepted

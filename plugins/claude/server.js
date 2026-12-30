@@ -61,6 +61,7 @@ export async function activate(api) {
   const ledgerPath = path.join(folder, LEDGER);
   const review = createReview(api, folder);
   await review.restore();
+  api.diffs.onDone((items) => review.done(items));
 
   // own: ids made while this half ran. sent: id --> how many replies it had when
   // it went to Claude; a reopen adds one, which makes it due again.

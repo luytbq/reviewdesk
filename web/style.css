@@ -2014,6 +2014,42 @@ body > .rd-toasts .rd-toast--critical {
   border-bottom: 1px solid var(--border);
 }
 
+#changes .changes-head,
+#changes .change-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+#changes .change-group-head {
+  margin: 6px 6px 2px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+#changes .change-group-head > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#changes button {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#changes button:hover {
+  background: var(--hover);
+}
+
 #changes .changes-title {
   margin: 4px 6px;
   color: var(--fg-muted);
