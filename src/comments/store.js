@@ -160,7 +160,8 @@ export class CommentStore {
   }
 
   /** `content` is the document as commented on; it is kept as a snapshot. */
-  async add(rel, { location, quote, text, content, author }) {
+  /** removed: the quote is lines a diff removed, standing before the location's line. */
+  async add(rel, { location, quote, text, content, author, removed = false }) {
     const version = await this.snapshot(content);
     return this.#update((docs) => {
       let doc = docs.find((d) => d.path === rel);
@@ -175,6 +176,7 @@ export class CommentStore {
         author,
         time: stamp(new Date()),
         version,
+        removed: removed === true,
         status: null,
         quote: clean(quote),
         text: clean(text),

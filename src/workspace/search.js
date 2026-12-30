@@ -77,11 +77,12 @@ function treeFiles(node, out) {
  * reader sees. No path from the network reaches disk here: the paths come from our
  * own vetted walk.
  */
-export async function searchContents(root, rawQuery, fileTypes) {
+/** roots, when given, holds the added roots: { mounts, absOf(rel) }. */
+export async function searchContents(root, rawQuery, fileTypes, roots = null) {
   const queryCps = fold(rawQuery ?? '');
   if (queryCps.length < MIN_QUERY) return { results: [], truncated: false };
 
-  const { tree } = await getTree(root, fileTypes);
+  const { tree } = await getTree(root, fileTypes, undefined, roots?.mounts ?? []);
   const files = treeFiles(tree, []);
 
   const results = [];
@@ -95,7 +96,7 @@ export async function searchContents(root, rawQuery, fileTypes) {
     }
 
     if (fileTypes.match(rel)?.binary) continue; // an image or a pdf has no lines to show
-    const abs = path.join(root, toNative(rel));
+    const abs = roots ? roots.absOf(rel) : path.join(root, toNative(rel));
     let source;
     try {
       const stat = await fsp.stat(abs);

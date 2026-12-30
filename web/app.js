@@ -1418,9 +1418,10 @@ function renderDiffPicker(diffs) {
   diffPickEl.value = chosen;
 }
 
+// A reload rather than new marks alone: a comment on removed rows moves with them.
 diffPickEl.addEventListener('change', () => {
   localStorage.setItem(DIFF_KEY, diffPickEl.value);
-  applyDiffMarks();
+  if (state.path !== null && state.mode === 'view' && draft === null) loadFile(state.path, { push: false, restoreTop: contentEl.scrollTop });
 });
 
 /**
@@ -1455,6 +1456,9 @@ function applyDiffMarks() {
       const row = document.createElement('span');
       row.className = 'rd-diff-removed';
       row.dataset.text = text;
+      // the real line a comment on this row is kept on: the one after, or the last
+      row.dataset.before = String(Math.min(before, lineEls.size));
+      row.title = 'Click to comment on this removed line';
       row.setAttribute('aria-hidden', 'true');
       return row;
     });
@@ -2435,6 +2439,9 @@ docEl.addEventListener('click', (event) => {
     return;
   }
 
+  const removedRow = event.target.closest('.rd-diff-removed');
+  if (removedRow && canComment()) return startRemovedComment(removedRow);
+
   if (touching && canComment() && getSelection().isCollapsed && !event.target.closest('a')) {
     const card = cardAt(event);
     if (card) return openMenu(event.clientX, event.clientY, cardItems(card));
@@ -2583,9 +2590,9 @@ async function loadFile(
   applyViewStyle(data.type);
   docEl.innerHTML = data.html; // 1. content in
   decorateCodeBlocks(); // 2. before mermaid, while the diagram source still exists
-  renderStoredComments(data.comments); // before anything measures: a card has a height
   renderDiffPicker(data.diffs);
-  applyDiffMarks(); // removed rows have a height too
+  applyDiffMarks(); // before the comments, which may stand on removed rows
+  renderStoredComments(data.comments); // before anything measures: a card has a height
   addRemarkBar();
   state.headings = data.headings; // each carries its source line, for the jump into edit
   renderOutline(data.headings);
@@ -3465,6 +3472,20 @@ function startComment(selected) {
   );
 }
 
+/** A comment on a removed row: kept on the real line after it, with the row's text as the quote. */
+function startRemovedComment(row) {
+  if (!mayDropDraft()) return;
+  closeComposer();
+  const rel = state.path;
+  const viewVersion = state.viewVersion;
+  const quote = row.dataset.text;
+  const line = Number(row.dataset.before);
+  openComposer(
+    { rel, quote, initial: '', send: (text) => ['POST', 'api/comments', { path: rel, line, quote, version: viewVersion, text, removed: true }] },
+    row.getBoundingClientRect(),
+  );
+}
+
 let commentSends = 0; // in flight from this page, which reloads the document itself when each answers
 
 /**
@@ -3640,7 +3661,7 @@ function renderStoredComments(comments) {
     return range;
   };
 
-  const located = comments.map((comment) => ({ comment, range: comment.location === WHOLE_FILE ? null : locate(comment) }));
+  const located = comments.map((comment) => ({ comment, range: comment.location === WHOLE_FILE || comment.removed ? null : locate(comment) }));
   const lastUnder = new Map(); // block --> the last card row put under it, so cards keep their order
   const putUnder = (block, card) => {
     let holder = card;
@@ -3679,6 +3700,23 @@ function renderStoredComments(comments) {
       placedCards.push({ card, range: null, block: null });
       continue;
     }
+    if (comment.removed) {
+      const card = commentCard(comment, false);
+      cards.push(card);
+      const line = lineHintOf(comment);
+      const row = [...docEl.querySelectorAll(`.rd-diff-removed[data-before="${line + 1}"]`)].find((r) => squash(r.dataset.text) === squash(comment.quote));
+      const label = document.createElement('div');
+      label.className = 'rd-comment-removed';
+      label.textContent = row ? REMOVED_LABEL : `${REMOVED_LABEL}: ${comment.quote}`;
+      card.prepend(label);
+      row?.classList.add('rd-comment-on');
+      const block = row ?? blockAtLine(line);
+      placedCards.push({ card, range: null, block });
+      if (block) putUnder(block, card);
+      else lost.push(card);
+      continue;
+    }
+
     const card = commentCard(comment, range === null);
     cards.push(card);
 
@@ -3803,6 +3841,7 @@ function lineHintOf({ location, line }) {
 }
 
 const LOST_LABEL = 'This passage changed';
+const REMOVED_LABEL = 'On removed lines';
 const WAS_LABEL = 'Was';
 const STATUS_LABEL = { fixed: 'Fixed', answered: 'Answered', declined: 'Declined' };
 
@@ -4027,6 +4066,7 @@ function connectEvents(rel) {
     const message = JSON.parse(event.data);
     if (message.type === 'comments-changed') return onCommentsChanged();
     if (message.type === 'diffs-changed') return onDiffsChanged();
+    if (message.type === 'tree-changed') return loadTree();
     if (message.path !== state.path) return;
 
     // A rename is a deletion as far as the watcher can tell, and our own rename

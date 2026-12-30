@@ -24,6 +24,8 @@ A new comment is anchored the same way, so a document saved by someone else afte
 
 A comment's location string is "line N" unless its file type registered a locator (api.fileTypes.registerLocator, FileTypeRegistry.locationOf and lineOf): the diff plugin writes "<file> new side line N". The core never parses a location itself; it asks lineOf for the hint, anchors, and asks locationOf for what to write back. Every comment the file route sends carries line, the source line it was anchored to, which is what the page's own search starts from, so app.js needs no knowledge of any type's format.
 
+A comment on removed lines of a diff (heading field removed, POST with removed: true, from a click on a removed row) is never searched for: its quote is not in the file, and a line of the file holding the same text would capture it. storedComments follows its line through the comment-time snapshot (followedLine), and renderStoredComments stands its card after the removed row of that line whose text matches, or at the line itself labelled "On removed lines" when no such row is shown. Diff marks are applied before comments in loadFile for this reason, and the baseline picker reloads the document instead of redrawing marks alone.
+
 A remark on the whole file (location "whole file", empty quote, POST with whole: true) is never anchored: renderStoredComments puts it at the top labelled "On the whole file", and its unchanged flag and Show change compare versions. A type that declares comments: "file" (media) refuses any other comment, and the page gives it a "Comment on this file" button and the c key. A binary type's comments record a version without copying the file into snapshots.
 
 ### Handled, accepted, reopened

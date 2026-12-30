@@ -79,3 +79,39 @@ export function marksOf(hunks, text) {
   }
   return marks;
 }
+
+/**
+ * A patch of many files, as git diff prints it, cut into one unified diff per
+ * file: [{ path, diff }], path as the new side names it without git's b/
+ * prefix. A file the patch deletes (+++ /dev/null) has no new side and is left
+ * out, and so is a part with no hunk (a binary file, a mode change).
+ */
+export function splitPatch(patch) {
+  const rows = patch.replace(/\r\n?/g, '\n').split('\n');
+  const starts = [];
+  rows.forEach((row, i) => {
+    if (row.startsWith('diff --git ')) starts.push(i);
+  });
+  // diff -u has no "diff --git" line: one file, or a patch this cannot cut safely
+  if (starts.length === 0) starts.push(0);
+  const parts = [];
+  for (let k = 0; k < starts.length; k++) {
+    const chunk = rows.slice(starts[k], starts[k + 1] ?? rows.length);
+    const plus = chunk.find((row) => row.startsWith('+++ '));
+    if (!plus || !chunk.some((row) => row.startsWith('@@ '))) continue;
+    const named = unquote(plus.slice(4).replace(/\t.*$/, ''));
+    if (named === '/dev/null') continue;
+    parts.push({ path: named.replace(/^b\//, ''), diff: `${chunk.join('\n').replace(/\n*$/, '')}\n` });
+  }
+  return parts;
+}
+
+/** git quotes a path holding unusual characters, C style. */
+function unquote(name) {
+  if (!name.startsWith('"')) return name;
+  try {
+    return JSON.parse(name);
+  } catch {
+    return name.slice(1, -1);
+  }
+}

@@ -51,7 +51,7 @@ The code is split by the stage of the review loop it serves (docs/adr/code-layou
 |---|---|
 | bin/reviewdesk.js | flags, port, browser launch, the stdout channel to the host |
 | src/server/ | routing, write locks, token and password auth, CSP and headers, the update check |
-| src/workspace/ | the served root: path guard, tree, watcher, atomic write and version, search |
+| src/workspace/ | the served roots: path guard, the roots a plugin adds (roots.js), tree, watcher, atomic write and version, search |
 | src/documents/ | the file type registry: which plugin opens which file |
 | src/comments/ | the comment store, the only writer of .reviewdesk/comments.md and its snapshots; anchoring a quote to a line; the passage diff behind Show change |
 | src/plugins/ | plugin loading, manifest, the api a plugin's server half gets (loader.js); the global plugin file (config.js); the rdk plugin command and what a run loads (manage.js) |
@@ -134,7 +134,7 @@ Without --password, the CLI makes an access token (or takes REVIEWDESK_TOKEN) an
 
 --password replaces the token, gates every route behind a session, sign-in excepted, and changes neither the Host check nor the Origin lock: a tunnel still needs --allow-host, and an https one still cannot save.
 
-The configuration directory (src/plugins/config.js configDir) is never reached over HTTP: server.js routes every network path through guardPath, which is safeResolve followed by a check against that folder, so a page that may write files cannot edit the plugin list even when the root holds it. A new route that takes a path calls guardPath, never safeResolve(root, ...) directly.
+The configuration directory (src/plugins/config.js configDir) is never reached over HTTP: server.js routes every network path through guardPath, which resolves it through Roots (the root its first segment names, then safeResolve) and then checks it against that folder, so a page that may write files cannot edit the plugin list even when a root holds it. A new route that takes a path calls guardPath, never safeResolve(root, ...) directly: a path under a root a plugin added starts with that root's label (docs/adr/roots.md).
 
 Saving is on by default and closes behind --read-only, along with every other write: create, delete, create-folder, duplicate, rename, and move. All are guarded by Origin rather than by Host, all pass safeResolve before they reason about the path, and save itself refuses to create files: a PUT to a path that is not already there is a 409, not a new document. The client asks /api/config once at boot so --read-only takes the Edit button off the bar, and the tree's context menu down to Pin/Unpin alone, instead of leaving either there to earn a 403.
 

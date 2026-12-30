@@ -7,7 +7,7 @@
   "server": "./server.js",
   "client": "./client.js",
   "exposure": "local",
-  "capabilities": ["comments.read", "comments.resolve"],
+  "capabilities": ["comments.read", "comments.resolve", "diffs.write", "roots.write"],
   "options": {
     "status": { "required": true, "description": "the status file the Claude Code dock writes; the dock passes it with --plugin-opt" }
   },

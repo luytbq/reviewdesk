@@ -98,6 +98,14 @@ Whatever puts a comment into a prompt forces it onto one line or marks it clearl
 
 Built so far: the dock's prompt puts each quote in double quotes on one line and indents every line of a body and its replies under the comment's id, with control characters replaced.
 
+## Roots
+
+### A root a plugin adds is served like the first one, never more widely
+
+Status: Accepted
+
+An added root passes the same resolver, secret file rule, configuration directory check and write locks as the first. It may not contain or sit inside the configuration directory or a loaded plugin's folder, since a page that can write files there would choose the code Reviewdesk runs next. Only a plugin with roots.write adds one; the page cannot. A path naming the root itself opens nothing, so no write reaches the folder that holds the root.
+
 ## Plugins
 
 ### Two trust levels, separate from contribution kinds

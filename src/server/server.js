@@ -20,6 +20,7 @@ import { FileTypeRegistry } from '../documents/registry.js';
 import { searchContents } from '../workspace/search.js';
 import { clearTreeCache, getTree } from '../workspace/tree.js';
 import { Watcher } from '../workspace/watcher.js';
+import { Roots } from '../workspace/roots.js';
 import { applyEol, atomicWrite, detectEol, fileVersion, streamVersion, versionOf } from '../workspace/write.js';
 
 const WEB_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web');
@@ -276,6 +277,8 @@ export function createApp({
   const mount = normalizePrefix(prefix);
   // The plugins' store when there are plugins: one queue for every writer of the comment file.
   const comments = plugins?.comments ?? new CommentStore(root);
+  const roots = plugins?.roots ?? new Roots(root);
+  roots.fence(...blockedDirs);
   // Every page's event stream: a comment handled by Claude through a plugin
   // changes no document, so no watcher would tell the page.
   const streams = new Set();
@@ -288,10 +291,14 @@ export function createApp({
   const stopDiffs = diffs.onChange(() => {
     for (const res of streams) res.write(`data: ${JSON.stringify({ type: 'diffs-changed' })}\n\n`);
   });
+  const stopRoots = roots.onChange(() => {
+    clearTreeCache();
+    for (const res of streams) res.write(`data: ${JSON.stringify({ type: 'tree-changed' })}\n\n`);
+  });
   /** The open document's diffs, each checked against the text being served. */
   const diffsOf = (rel, text) =>
     diffs.of(rel).map(({ id, label, note, hunks }) => ({ id, label, note, ...marksOf(hunks, text) }));
-  const relOf = (abs) => toPosix(path.relative(root, abs));
+  const relOf = (abs) => roots.relOf(abs);
 
   // The configuration directory holds the plugin list: a page that could write
   // it would choose the code reviewdesk runs next time. Checked on both the
@@ -300,7 +307,7 @@ export function createApp({
   const foldCase = process.platform === 'darwin' || process.platform === 'win32';
   const norm = (p) => (foldCase ? p.toLowerCase() : p);
   async function guardPath(relPosix) {
-    const abs = await safeResolve(root, relPosix);
+    const abs = await roots.resolve(relPosix);
     for (const dir of blockedDirs) {
       const real = await fsp.realpath(dir).catch(() => dir);
       for (const d of new Set([path.resolve(dir), real])) {
@@ -317,7 +324,7 @@ export function createApp({
   const tokenAuth = auth || token === null || token === undefined ? null : createTokenAuth({ token, mount });
 
   async function handleTree(req, res) {
-    const { json, etag } = await getTree(root, fileTypes, () => comments.counts());
+    const { json, etag } = await getTree(root, fileTypes, () => comments.counts(), roots.mounts);
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, { ETag: etag });
       return res.end();
@@ -333,7 +340,7 @@ export function createApp({
 
   /** Content search over the files the tree shows. A read, so no Origin lock. */
   async function handleSearch(res, query) {
-    sendJson(res, 200, await searchContents(root, query, fileTypes));
+    sendJson(res, 200, await searchContents(root, query, fileTypes, roots));
   }
 
   async function handleFile(res, relPosix) {
@@ -403,6 +410,10 @@ export function createApp({
         }
         // line is the source line the page starts its own search from.
         const hint = fileTypes.lineOf(type, text, comment.location);
+        if (comment.removed) {
+          comment.line = (await followedLine(text, comment, hint)) ?? hint;
+          continue;
+        }
         const line = anchorLine(text, { hint, quote: comment.quote });
         comment.line = line ?? (await lostLine(type, text, comment)) ?? hint;
         if (line === null) continue;
@@ -448,6 +459,12 @@ export function createApp({
     if (before === null) return null;
     const { line } = passageOf(type, before, comment);
     return line === null ? null : followLine(before, text, line);
+  }
+
+  /** Where the line a comment on removed lines stood before has gone since, or null without its snapshot. */
+  async function followedLine(text, comment, hint) {
+    const before = await comments.readSnapshot(comment.version);
+    return before === null || hint === null ? null : followLine(before, text, hint);
   }
 
   function commentProblem(err) {
@@ -508,12 +525,15 @@ export function createApp({
       // finds it again. A document that changed since the page rendered it is
       // fine as long as the quote is still in it.
       const text = content.toString('utf8');
-      const exact = anchorLine(text, { hint: line, quote });
+      // Removed lines are not in the file, so only the line after them, on the
+      // version the page drew, says where they stood.
+      const removed = body.removed === true;
+      const exact = removed ? null : anchorLine(text, { hint: line, quote });
       if (exact === null && versionOf(content) !== version) {
         return sendJson(res, 409, { error: 'conflict', message: PASSAGE_GONE });
       }
       const location = fileTypes.locationOf(fileTypes.match(rel), text, exact ?? line);
-      change = () => comments.add(relOf(abs), { location, quote, text: body.text, content, author: 'user' });
+      change = () => comments.add(relOf(abs), { location, quote, text: body.text, content, author: 'user', removed });
     } else if (action === 'edit') {
       if (!hasText) return sendText(res, 400, 'Expected a text');
       change = () => comments.edit(id, body.text);
@@ -823,6 +843,7 @@ export function createApp({
     const toName = toNative(to.slice(to.lastIndexOf('/') + 1));
     const absTo = path.join(path.dirname(vettedTo), toName);
     if (path.basename(absTo) !== toName) return sendText(res, 403, 'Forbidden');
+    if (roots.labelOf(absFrom) !== roots.labelOf(absTo)) return sendText(res, 400, 'Move stays within its root');
 
     return relocate(res, absFrom, absTo, version);
   }
@@ -970,7 +991,7 @@ export function createApp({
     }
 
     clearTreeCache();
-    sendJson(res, 201, { path: toPosix(path.relative(root, absTo)), version: versionOf(buf) });
+    sendJson(res, 201, { path: relOf(absTo), version: versionOf(buf) });
   }
 
   async function handleAsset(res, relPosix) {
@@ -1323,6 +1344,7 @@ export function createApp({
     watcher.close();
     stopComments();
     stopDiffs();
+    stopRoots();
   });
   return server;
 }

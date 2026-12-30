@@ -6,7 +6,7 @@ How Reviewdesk shows what changed in a document, so the reader reviews an edit i
 
 Status: Accepted
 
-A document that has a diff opens as itself: the file type's own renderer draws it, so Java and Go keep their highlighting, outline and folds. On top of that the page marks each changed line: a line the diff adds is marked added, a line that replaces removed ones is marked changed, and the removed lines are drawn as dimmed rows in front of the line that follows them. A removed row has no number and holds no text node (its words are drawn by css), so it is never quoted, copied or counted as a line, and a comment still anchors to the file's real lines.
+A document that has a diff opens as itself: the file type's own renderer draws it, so Java and Go keep their highlighting, outline and folds. On top of that the page marks each changed line: a line the diff adds is marked added, a line that replaces removed ones is marked changed, and the removed lines are drawn as dimmed rows in front of the line that follows them. A removed row has no number and holds no text node (its words are drawn by css), so a selection or a copy never takes it in and it is never counted as a line. A click on one starts a comment on it (below).
 
 Marks need one block per source line, which is what the text, java and go plugins draw. A type whose blocks cover several lines (markdown, csv) gets the changed marks on every block that holds a changed line, and no removed rows, since there is no line between two blocks to put them on.
 
@@ -46,8 +46,28 @@ It runs git with execFile and fixed arguments in the repo's folder, recomputes w
 
 Why off by default: it starts git processes in whatever folder rdk serves.
 
-## Claude chooses what enters the review
+## A comment on removed lines stands on them while they are shown, and on the line after them otherwise
 
-Status: Proposed
+Status: Accepted
 
-The Claude plugin pushes a baseline turn, "This turn", for the files Claude edited in the last turn, from the copies the dock keeps when a turn starts, and a tool lets Claude add a file to the review with a note on why. Claude never cuts a hunk out of a file's diff, since a hidden hunk is an edit the reader never sees.
+A click on a removed row opens the composer with that row's text as the quote. The comment is stored like any other, on the real line that follows the removed rows, with the removed marker in its heading (comments.md). The core never looks for its quote in the file, since the file no longer holds it: the line follows the document through the comment-time snapshot, the way a lost comment's does.
+
+On the page the card stands beside the removed rows of that line, marking them, as long as the diff on show still has rows before that line holding the quote. Otherwise (another baseline, no diff, the diff pushed again without those rows, a restart before the plugin pushed again) the card stands at the line itself, labelled "On removed lines" with the quote. A comment on removed lines is never deleted because its rows went away.
+
+Why: a reviewer asks most often about what an edit took out, and the rows are what they see. A removed row lives only as long as a diff, while a comment lives until the reader closes it, so the comment needs a place that outlasts the rows.
+
+## Claude runs the diff, and the Claude plugin hands it to the core
+
+Status: Accepted
+
+The reader asks Claude, mid session, to put the code changes up for review against a baseline ("since prod"). Which repos, which ref, which files, whether uncommitted and untracked files count: Claude decides, by the rdk-code-review skill, and runs git diff itself. The git plugin plays no part in it.
+
+1. Claude writes the patch of one repo to a file and calls the dock's tool rdk_show_diff(repo, patch, baseline, label, note). The diff never passes through Claude's tokens, so a long one costs nothing and cannot be miscopied.
+2. The dock hands the call to the Claude plugin through the status file. The plugin adds the repo as a root (roots.md), splits the patch by file, and pushes each file's diff under the baseline. A second call for the same repo and baseline replaces all of the first, so a file no longer in the patch leaves Changes.
+3. The plugin copies each patch into the session folder, and on activate adds the roots and pushes the diffs again, so a restart of rdk keeps the review. A file changed since is shown stale until Claude pushes again.
+4. After editing a file under review, Claude runs the same diff and calls the tool again; the tool's answer repeats the command it should use.
+5. rdk_clear_diff(repo?, baseline?) drops what Claude pushed, the copies with it, and every root left with no diff. Otherwise the diffs stay until the session ends; "No diff" in the picker hides them.
+
+Claude chooses the files but never cuts a hunk out of a file's diff, since a hidden hunk is an edit the reader never sees. A comment the reader sends on such a file reaches Claude with the file's absolute path and the location the file type gives, and with "on the removed lines before" when it is on removed rows.
+
+Why: Claude already knows the task, the repos and what "prod" means for them, and can ask when it does not; a plugin would have to guess. The core stays what it was: it takes a call and shows it.

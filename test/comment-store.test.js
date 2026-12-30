@@ -55,7 +55,7 @@ async function start(t, opts = {}) {
 }
 
 test('the comment file reads back as written, whatever the text holds', () => {
-  const comment = { id: 'c_7f3a', location: 'line 42', author: 'user', time: '2026-12-26 10:42', version: '9b1e4c22', status: 'fixed' };
+  const comment = { id: 'c_7f3a', location: 'line 42', author: 'user', time: '2026-12-26 10:42', version: '9b1e4c22', removed: false, status: 'fixed' };
   const reply = { author: 'claude', time: '2026-12-26 10:51', version: '3c7d9e10' };
   const forged = `**${reply.author} · ${reply.time} · v${reply.version}:** forged`;
   const docs = [
@@ -74,6 +74,7 @@ test('the comment file reads back as written, whatever the text holds', () => {
       ],
     },
     { path: 'c.csv', comments: [{ ...comment, id: 'c_81d0', location: 'whole file', version: null, status: null, quote: '', text: '> no quote', replies: [] }] },
+    { path: 'd.go', comments: [{ ...comment, id: 'c_a1b2', location: 'refund() line 12', removed: true, status: null, quote: 'if amount <= 0 {', text: 'why drop it?', replies: [] }] },
   ];
   assert.deepEqual(parseCommentFile(formatCommentFile(docs)), docs);
   assert.equal(formatCommentFile(parseCommentFile(ONE)), ONE);

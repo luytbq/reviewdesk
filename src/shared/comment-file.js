@@ -2,7 +2,7 @@
  * The text of .reviewdesk/comments.md. Its syntax is in docs/adr/comments.md.
  *
  * A document is { path, comments }, a comment { id, location, author, time,
- * version, status, quote, text, replies }, a reply { author, time, version,
+ * version, removed, status, quote, text, replies }, a reply { author, time, version,
  * text }. Whatever does not fit the syntax is an error rather than skipped: the
  * file is written back whole, and a line nobody understood would be lost.
  *
@@ -15,7 +15,7 @@ const TITLE = '# Comments';
 const MARKER_RE = /^<!-- reviewdesk-comments (\d+) -->$/;
 const VERSION = 1;
 const COMMENT_RE =
-  /^### (c_[0-9a-f]{4,16}) · (.+?) · ([^·]+) · (\d{4}-\d\d-\d\d \d\d:\d\d)(?: · v([0-9a-f]{8}))?(?: · (fixed|answered|declined))?$/;
+  /^### (c_[0-9a-f]{4,16}) · (.+?) · ([^·]+) · (\d{4}-\d\d-\d\d \d\d:\d\d)(?: · v([0-9a-f]{8}))?( · removed)?(?: · (fixed|answered|declined))?$/;
 
 const REPLY_RE = /^\*\*([^·*\s][^·*]*?) · (\d{4}-\d\d-\d\d \d\d:\d\d) · v([0-9a-f]{8}):\*\*(?: (.*))?$/;
 const ESCAPED_RE = /^(\\*(?:#|\*\*))/;
@@ -75,7 +75,8 @@ export function parseCommentFile(source) {
         author: m[3],
         time: m[4],
         version: m[5] ?? null,
-        status: m[6] ?? null,
+        removed: m[6] !== undefined,
+        status: m[7] ?? null,
         quote: quote.join('\n'),
         text,
         replies,
@@ -101,6 +102,7 @@ export function formatCommentFile(docs) {
     for (const c of comments) {
       const fields = [c.id, c.location, c.author, c.time];
       if (c.version) fields.push(`v${c.version}`);
+      if (c.removed) fields.push('removed');
       if (c.status) fields.push(c.status);
       if (!fields.every(isField)) throw new CommentFileError('a comment field holds a control character');
       out.push('', `### ${fields.join(' · ')}`);

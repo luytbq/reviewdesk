@@ -93,7 +93,7 @@ async function walk(root, absDir, relDir, depth, state) {
  *
  * @param {{ match(rel: string): object | null, isBlocked(name: string): boolean }} fileTypes
  */
-export async function buildTree(root, fileTypes, { maxDepth = MAX_DEPTH, maxFiles = MAX_FILES } = {}) {
+export async function buildTree(root, fileTypes, { maxDepth = MAX_DEPTH, maxFiles = MAX_FILES, mounts = [] } = {}) {
   const state = {
     fileCount: 0,
     truncated: false,
@@ -102,7 +102,16 @@ export async function buildTree(root, fileTypes, { maxDepth = MAX_DEPTH, maxFile
     maxDepth,
     maxFiles,
   };
-  const children = await walk(root, root, '', 0, state);
+  const own = await walk(root, root, '', 0, state);
+  // An added root stands first, as a folder named by its label; an entry of the
+  // first root created later under the same name is hidden behind it.
+  const added = [];
+  for (const { label, abs } of mounts) {
+    state.visited.add(abs);
+    added.push({ name: label, path: label, type: 'dir', mount: true, children: await walk(abs, abs, label, 0, state) });
+  }
+  const labels = new Set(mounts.map((m) => m.label));
+  const children = [...added, ...own.filter((c) => !labels.has(c.name))];
   return {
     name: path.basename(root),
     path: '',
@@ -128,16 +137,17 @@ let cache = null;
  *
  * Cached for a second, with an ETag so the client's 10s poll costs a 304.
  */
-export async function getTree(root, fileTypes, storedCounts = async () => new Map()) {
+export async function getTree(root, fileTypes, storedCounts = async () => new Map(), mounts = []) {
   const now = Date.now();
-  if (cache && cache.root === root && cache.fileTypes === fileTypes && now - cache.at < CACHE_MS) return cache.value;
+  const key = JSON.stringify(mounts.map((m) => [m.label, m.abs]));
+  if (cache && cache.root === root && cache.key === key && cache.fileTypes === fileTypes && now - cache.at < CACHE_MS) return cache.value;
 
-  const tree = await buildTree(root, fileTypes);
+  const tree = await buildTree(root, fileTypes, { mounts });
   addCounts(tree, await storedCounts());
   const json = JSON.stringify(tree);
   const etag = `"${createHash('sha1').update(json).digest('base64url').slice(0, 16)}"`;
 
-  cache = { root, fileTypes, at: now, value: { tree, json, etag } };
+  cache = { root, key, fileTypes, at: now, value: { tree, json, etag } };
   return cache.value;
 }
 

@@ -143,3 +143,88 @@ test('a send the engine dropped leaves its comments due', async (t) => {
   await settle();
   assert.equal((await route(host, 'GET', 'status')()).pendingComments, 1);
 });
+
+const PATCH = (files) =>
+  files
+    .map(
+      ([name, before, after]) =>
+        `diff --git a/${name} b/${name}\nindex 1111111..2222222 100644\n--- a/${name}\n+++ b/${name}\n@@ -1,2 +1,2 @@\n package x\n-${before}\n+${after}\n`,
+    )
+    .join('');
+
+/** A repo outside the root, and a patch file the test writes as Claude would. */
+async function repoWithPatch(t, files) {
+  const repo = await resolveRoot(await fs.mkdtemp(path.join(os.tmpdir(), 'rd-repo-')));
+  t.after(() => fs.rm(repo, { recursive: true, force: true }));
+  for (const [name, , after] of files) {
+    await fs.mkdir(path.dirname(path.join(repo, name)), { recursive: true });
+    await fs.writeFile(path.join(repo, name), `package x\n${after}\n`);
+  }
+  const patch = path.join(repo, '..', `${path.basename(repo)}.patch`);
+  t.after(() => fs.rm(patch, { force: true }));
+  await fs.writeFile(patch, PATCH(files));
+  return { repo, patch };
+}
+
+const callAndWait = async ({ dock, beat, lines, settle }, call) => {
+  dock.calls.push(call);
+  await beat();
+  await settle();
+  return lines.filter((l) => l.type === 'reply' && l.data.id === call.id).at(-1)?.data;
+};
+
+test('a diff Claude shows comes up under its repo as a root, and a second one for the same baseline replaces it', async (t) => {
+  const ctx = await start(t);
+  const files = [['a.go', 'var a = 1', 'var a = 2'], ['pkg/b.go', 'var b = 1', 'var b = 2']];
+  const { repo, patch } = await repoWithPatch(t, files);
+  const shown = await callAndWait(ctx, { id: 'd1', type: 'show-diff', repo, patch, baseline: 'base:prod', label: 'Since prod', note: 'refund limits' });
+  assert.equal(shown.ok, true, shown.error);
+  const root = shown.result.root;
+  assert.deepEqual(shown.result.pushed, [`${root}/a.go`, `${root}/pkg/b.go`]);
+  assert.deepEqual(ctx.host.roots.mounts.map((m) => m.abs), [repo]);
+  assert.deepEqual(ctx.host.diffs.list().map((f) => [f.path, f.baselines[0].label]), [[`${root}/a.go`, 'Since prod'], [`${root}/pkg/b.go`, 'Since prod']]);
+
+  await fs.writeFile(patch, PATCH(files.slice(0, 1)));
+  assert.equal((await callAndWait(ctx, { id: 'd2', type: 'show-diff', repo, patch, baseline: 'base:prod', label: 'Since prod' })).ok, true);
+  assert.deepEqual(ctx.host.diffs.list().map((f) => f.path), [`${root}/a.go`]);
+});
+
+test('a restarted reviewdesk shows the review again from its copy, even when the patch file is gone', async (t) => {
+  const ctx = await start(t);
+  const { repo, patch } = await repoWithPatch(t, [['a.go', 'var a = 1', 'var a = 2']]);
+  const { result } = await callAndWait(ctx, { id: 'd1', type: 'show-diff', repo, patch, baseline: 'head', label: 'Uncommitted' });
+  await fs.rm(patch);
+  await ctx.host.deactivate();
+  const again = await ctx.load();
+  assert.deepEqual(again.diffs.list().map((f) => [f.path, f.baselines[0].label]), [[`${result.root}/a.go`, 'Uncommitted']]);
+  assert.deepEqual(again.roots.mounts.map((m) => m.abs), [repo]);
+});
+
+test('clearing drops the diffs, the copies and the roots left with none', async (t) => {
+  const ctx = await start(t);
+  const one = await repoWithPatch(t, [['a.go', 'var a = 1', 'var a = 2']]);
+  const two = await repoWithPatch(t, [['b.go', 'var b = 1', 'var b = 2']]);
+  await callAndWait(ctx, { id: 'd1', type: 'show-diff', repo: one.repo, patch: one.patch, baseline: 'head' });
+  await callAndWait(ctx, { id: 'd2', type: 'show-diff', repo: two.repo, patch: two.patch, baseline: 'head' });
+  assert.equal((await callAndWait(ctx, { id: 'd3', type: 'clear-diff', repo: one.repo })).ok, true);
+  assert.deepEqual(ctx.host.roots.mounts.map((m) => m.abs), [two.repo]);
+  await callAndWait(ctx, { id: 'd4', type: 'clear-diff' });
+  assert.deepEqual([ctx.host.diffs.list(), ctx.host.roots.mounts], [[], []]);
+  assert.deepEqual(await fs.readdir(path.join(ctx.root, '.orig', 'diffs')), ['index.json']);
+
+  await ctx.host.deactivate();
+  const again = await ctx.load();
+  assert.deepEqual(again.roots.mounts, []);
+});
+
+test('a comment on a reviewed repo reaches the dock with the file\'s own path, and one on removed lines says so', async (t) => {
+  const ctx = await start(t);
+  const { repo, patch } = await repoWithPatch(t, [['a.go', 'var a = 1', 'var a = 2']]);
+  const { result } = await callAndWait(ctx, { id: 'd1', type: 'show-diff', repo, patch, baseline: 'head' });
+  const content = 'package x\nvar a = 2\n';
+  await ctx.host.comments.add(`${result.root}/a.go`, { location: 'line 2', quote: 'var a = 1', text: 'why drop it?', content, author: 'user', removed: true });
+  await ctx.settle();
+  const { id } = await ctx.route(ctx.host, 'POST', 'send-comments')({ body: {} });
+  const batch = JSON.parse(await fs.readFile(path.join(ctx.root, '.orig', `batch-${id}.json`), 'utf8'));
+  assert.deepEqual(batch.comments.map((c) => [c.path, c.file, c.removed]), [[`${result.root}/a.go`, path.join(repo, 'a.go'), true]]);
+});

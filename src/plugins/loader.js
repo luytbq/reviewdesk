@@ -8,6 +8,7 @@ import { CommentStore } from '../comments/store.js';
 import { DiffStore } from '../diffs/store.js';
 import { FileTypeRegistry, MAX_DOCUMENT_BYTES } from '../documents/registry.js';
 import { isContained, safeResolve } from '../workspace/paths.js';
+import { Roots } from '../workspace/roots.js';
 import { streamVersion } from '../workspace/write.js';
 
 /**
@@ -50,7 +51,7 @@ export const OPTION_KEY_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const KNOWN_CONTRIBUTES = new Set(['views', 'commands', 'fileTypes']);
 const MAX_STYLE_BYTES = 64 * 1024;
 /** What a server half may do beyond its own routes; api holds only what the manifest asks for. */
-const CAPABILITIES = new Set(['comments.read', 'comments.resolve', 'diffs.write']);
+const CAPABILITIES = new Set(['comments.read', 'comments.resolve', 'diffs.write', 'roots.write']);
 const EXTENSION_RE = /^(\.[a-z0-9_-]+)+$/;
 
 /** The plugins that come with the package. */
@@ -410,6 +411,8 @@ export class PluginHost {
   comments = null;
   /** The diffs plugins pushed, shared with the server, which marks them on the documents it serves. */
   diffs = null;
+  /** The served folders: the root and the ones plugins add. */
+  roots = null;
   hub = new EventHub();
   /** The plugin flags of this run, so the offline screen can print the whole command. */
   args = [];
@@ -587,9 +590,10 @@ export async function loadPlugins(specs, {
 }) {
   const pluginHost = new PluginHost();
   pluginHost.comments = new CommentStore(root);
+  pluginHost.roots = new Roots(root);
   pluginHost.diffs = new DiffStore({
     async resolve(rel) {
-      const abs = await safeResolve(root, rel);
+      const abs = await pluginHost.roots.resolve(rel);
       if (!(await fsp.stat(abs)).isFile()) throw new Error(`${rel} is not a file`);
       return abs;
     },
@@ -626,6 +630,20 @@ export async function loadPlugins(specs, {
     if (!known.has(optName)) throw new PluginLoadError(optName, '--plugin-opt names a plugin that was not loaded');
   }
   return pluginHost;
+
+  /** Roots a plugin adds go when it is disposed, and it removes only its own. */
+  function rootsApi(manifest, plugin) {
+    const roots = pluginHost.roots;
+    const name = manifest.name;
+    plugin.subscriptions.push(disposable(() => roots.removeOwner(name)));
+    return Object.freeze({
+      add: (dir, { label } = {}) => roots.add(dir, { label, owner: name }),
+      remove(label) {
+        if (roots.mounts.some((m) => m.label === label && m.owner === name)) roots.remove(label);
+      },
+      list: () => roots.mounts.map(({ label, abs }) => ({ label, path: abs })),
+    });
+  }
 
   /** The diff store as a plugin sees it: it sets and clears only its own diffs. */
   function diffsApi(manifest, plugin) {
@@ -671,7 +689,7 @@ export async function loadPlugins(specs, {
           const found = await store.find(id);
           if (!found) throw new Error(`no comment ${id}`);
           if (!pluginHost.fileTypes.match(found.path)) throw new Error(`no document opens ${found.path}`);
-          const abs = await safeResolve(root, found.path);
+          const abs = await pluginHost.roots.resolve(found.path);
           const content = pluginHost.fileTypes.match(found.path)?.binary ? { hash: await streamVersion(abs) } : await fsp.readFile(abs);
           return store.resolve(id, { outcome, note: String(note), handler: manifest.name, content });
         },
@@ -686,6 +704,8 @@ export async function loadPlugins(specs, {
     const { realDir, manifest, modules } = await inspectPlugin(dir, { appVersion, warn, checkPermissions, isShipped: shipped || packaged });
     const { name } = manifest;
     plugin.manifest = manifest;
+    // A root holding a plugin's folder would let the page rewrite code reviewdesk runs.
+    if (!shipped) pluginHost.roots.fence(realDir);
     const fail = (message) => {
       throw new PluginLoadError(name, message);
     };
@@ -775,7 +795,8 @@ export async function loadPlugins(specs, {
           }
         },
       }),
-      files: Object.freeze({ resolve: (rel) => safeResolve(root, rel) }),
+      files: Object.freeze({ resolve: (rel) => pluginHost.roots.resolve(rel) }),
+      ...(manifest.capabilities.includes('roots.write') && { roots: rootsApi(manifest, plugin) }),
       fileTypes: Object.freeze({
         registerRenderer(id, render) {
           if (!manifest.contributes.fileTypes.some((t) => t.id === id)) throw new Error(`file type ${id} is not in the manifest`);

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { marksOf, parseUnifiedDiff } from '../src/shared/unified-diff.js';
+import { marksOf, parseUnifiedDiff, splitPatch } from '../src/shared/unified-diff.js';
 
 const BEFORE = 'a\nb\nc\nd\ne\n';
 const AFTER = 'a\nB\nc\nnew\nd\n';
@@ -47,4 +47,16 @@ test('a diff naming two files, or a hunk its counts do not match, is refused', (
   assert.throws(() => parseUnifiedDiff(`${DIFF}--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\n+b\n`), /more than one file/);
   assert.throws(() => parseUnifiedDiff('--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n a\n'), /ends inside a hunk/);
   assert.throws(() => parseUnifiedDiff('--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n a\n?b\n'), /ends before/);
+});
+
+test('a patch is cut into one diff per file named by its new side; a deleted file and a binary one are left out', () => {
+  const patch = [
+    'diff --git a/src/a.go b/src/a.go', 'index 1..2 100644', '--- a/src/a.go', '+++ b/src/a.go', '@@ -1 +1 @@', '-x', '+y',
+    'diff --git a/old.go b/old.go', 'deleted file mode 100644', '--- a/old.go', '+++ /dev/null', '@@ -1 +0,0 @@', '-gone',
+    'diff --git a/logo.png b/logo.png', 'Binary files a/logo.png and b/logo.png differ',
+    'diff --git a/new.go b/new.go', 'new file mode 100644', '--- /dev/null', '+++ b/new.go', '@@ -0,0 +1 @@', '+hi', '',
+  ].join('\n');
+  const parts = splitPatch(patch);
+  assert.deepEqual(parts.map((p) => p.path), ['src/a.go', 'new.go']);
+  assert.deepEqual(marksOf(parseUnifiedDiff(parts[0].diff), 'y\n').changed, [1]);
 });

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import { SHIPPED_DIR, loadPlugins } from '../src/plugins/loader.js';
 import { APP_VERSION, createApp, listen } from '../src/server/server.js';
 import { resolveRoot } from '../src/workspace/paths.js';
 import { clearTreeCache } from '../src/workspace/tree.js';
+import { formatCommentFile, parseCommentFile } from '../src/shared/comment-file.js';
 
 const DIFF = '--- a/src/app.go\n+++ b/src/app.go\n@@ -1,2 +1,2 @@\n package app\n-var x = 1\n+var x = 2\n';
 
@@ -169,4 +171,48 @@ test('the git plugin pushes, for repos under the root, the diff since HEAD and s
     await new Promise((r) => setTimeout(r, 100));
   }
   assert.deepEqual(ids, ['base:main']);
+});
+
+function post(base, route, body) {
+  const { port } = new URL(base);
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify(body);
+    const req = http.request(
+      { host: '127.0.0.1', port, path: route, method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } },
+      (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode));
+      },
+    );
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+test('a comment on removed lines is kept on the line after them without its quote being in the file, and follows that line', async (t) => {
+  const { root, base, json } = await start(t, [], { 'src/app.go': 'package app\nvar x = 2\n' });
+  const { version } = await json('/api/file?path=src%2Fapp.go');
+  const comment = { path: 'src/app.go', line: 2, quote: 'var x = 1', text: 'why?', removed: true };
+  assert.equal(await post(base, '/api/comments', { ...comment, version: 'deadbeef' }), 409);
+  assert.equal(await post(base, '/api/comments', { ...comment, removed: false, version }), 201);
+  assert.equal(await post(base, '/api/comments', { ...comment, version }), 201);
+
+  const [doc] = parseCommentFile(await fs.readFile(path.join(root, '.reviewdesk', 'comments.md'), 'utf8'));
+  assert.deepEqual(doc.comments.map((c) => c.removed), [false, true]);
+  assert.equal(formatCommentFile([doc]).split('\n').filter((l) => l.endsWith(' · removed')).length, 1);
+
+  await fs.writeFile(path.join(root, 'src', 'app.go'), 'package app\n\n// two lines above\nvar x = 2\n');
+  const served = (await json('/api/file?path=src%2Fapp.go')).comments.find((c) => c.removed);
+  assert.equal(served.line, 4);
+});
+
+test('a comment on a removed line whose text the file still holds elsewhere stays on the line after the removed one', async (t) => {
+  const text = 'func a() {\n\treturn 1\n}\n\nfunc b() {\n\tlog()\n}\n';
+  const { root, base, json } = await start(t, [], { 'src/app.go': text });
+  const { version } = await json('/api/file?path=src%2Fapp.go');
+  // the removed "}" stood before line 6; the file has a "}" at line 3
+  assert.equal(await post(base, '/api/comments', { path: 'src/app.go', line: 6, quote: '}', text: 'why?', removed: true, version }), 201);
+  const [doc] = parseCommentFile(await fs.readFile(path.join(root, '.reviewdesk', 'comments.md'), 'utf8'));
+  assert.match(doc.comments[0].location, /line 6$/);
+  assert.equal((await json('/api/file?path=src%2Fapp.go')).comments[0].line, 6);
 });

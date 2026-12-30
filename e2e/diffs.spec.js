@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import { launch, saveOnDisk } from './helpers.js';
@@ -94,4 +95,50 @@ test('a diff the file no longer matches is offered as out of date and marks noth
   await page.goto(`${app.base}/?path=shop.go`);
   await expect(page.locator('#diff-pick option[value="head"]')).toHaveText('Since last commit (out of date)');
   await expect(page.locator('#doc .rd-diff-changed, #doc .rd-diff-removed')).toHaveCount(0);
+});
+
+test('a click on a removed row comments on it; the card stands on the row, and on the line after it once the row is gone', async ({ page }) => {
+  await page.goto(`${app.base}/?path=shop.go`);
+  const row = page.locator('#doc .rd-diff-removed').first();
+  await row.click();
+  const composer = page.locator('body > #composer');
+  await expect(composer).toContainText('return 1');
+  await composer.locator('textarea').fill('why change the total?');
+  await composer.getByRole('button', { name: 'Save' }).click();
+  await expect(composer).toBeHidden();
+
+  const card = page.locator('#doc .rd-comment');
+  await expect(card).toHaveCount(1);
+  await expect(card.locator('.rd-comment-removed')).toHaveText('On removed lines');
+  await expect(page.locator('#doc .rd-diff-removed.rd-comment-on')).toHaveAttribute('data-text', '\treturn 1');
+  expect(await card.evaluate((el) => el.previousElementSibling?.dataset.text)).toBe('\treturn 1');
+  // kept on the real line after the removed one, marked removed
+  const file = await fs.readFile(path.join(app.root, '.reviewdesk', 'comments.md'), 'utf8');
+  expect(file).toMatch(/### c_[0-9a-f]+ · total\(\) line 4 · user · [^\n]* · v[0-9a-f]{8} · removed\n> return 1\n/);
+
+  await page.locator('#diff-pick').selectOption('');
+  await expect(page.locator('#doc .rd-diff-removed')).toHaveCount(0);
+  await expect(card.locator('.rd-comment-removed')).toHaveText('On removed lines: return 1');
+  // the card stands right under the line that followed the removed row
+  expect(await card.evaluate((el) => el.previousElementSibling?.dataset.n)).toBe('4');
+});
+
+test('a root a plugin adds shows in the explorer without a reload, its files open, and it goes when removed', async ({ page }) => {
+  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-e2e-repo-'));
+  await fs.writeFile(path.join(repo, 'pay.go'), 'package pay\n');
+  try {
+    await page.goto(`${app.base}/?path=README.md`);
+    await expect(page.locator('html[data-live="on"]')).toHaveCount(1);
+    const label = await app.plugins.roots.add(await fs.realpath(repo));
+    const folder = page.locator(`#tree [data-path="${label}"]`);
+    await expect(folder).toHaveCount(1);
+    await page.goto(`${app.base}/?path=${encodeURIComponent(`${label}/pay.go`)}`);
+    await expect(page.locator('#doc .text-line[data-n="1"]')).toHaveText('package pay');
+    await expect(page.locator('html[data-live="on"]')).toHaveCount(1);
+
+    app.plugins.roots.remove(label);
+    await expect(page.locator(`#tree [data-path="${label}"]`)).toHaveCount(0);
+  } finally {
+    await fs.rm(repo, { recursive: true, force: true });
+  }
 });

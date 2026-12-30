@@ -24,7 +24,7 @@ Security: comments planted in a cloned repo; see security.md, Comments.
 Status: Accepted
 
 1. Each document is a level-2 heading holding its relative path. Each comment is a level-3 heading.
-2. A comment's heading line holds fields separated by a middle dot: id, location, author, time, version, and the status once the comment is no longer open.
+2. A comment's heading line holds fields separated by a middle dot: id, location, author, time, version, the word removed when the comment is on removed lines of a diff (diffs.md), and the status once the comment is no longer open.
    1. Location: "line N", "whole file", or for a diff "<file in the diff> new|old side line N". The file type decides (document-types.md, A file type names the places its comments are on).
    2. Author: "user" for the user, "claude", or a plugin's name. Never an account name.
    3. Version: the first 8 characters of the sha256 of the document's content at comment time, after the letter v.

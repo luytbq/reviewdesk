@@ -1254,7 +1254,8 @@ body > #composer .composer-quote {
   border-color: var(--accent);
 }
 
-.rd-comment-lost {
+.rd-comment-lost,
+.rd-comment-removed {
   margin-bottom: 4px;
   color: var(--fg-muted);
   overflow-wrap: anywhere;
@@ -2078,4 +2079,13 @@ body > .rd-toasts .rd-toast--critical {
 
 #doc .rd-diff-removed::before {
   content: attr(data-text);
+}
+
+#doc .rd-diff-removed {
+  cursor: pointer;
+}
+
+#doc .rd-diff-removed.rd-comment-on {
+  outline: 2px solid var(--comment);
+  outline-offset: -2px;
 }

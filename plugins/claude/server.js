@@ -14,6 +14,8 @@ import { watch } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { createReview } from './review.js';
+
 const POLL_MS = 500;
 // The dock rewrites the file every 2 seconds; three missed beats mean it is gone.
 const STALE_MS = 10_000;
@@ -57,6 +59,8 @@ export async function activate(api) {
   let emitted = null;
   const folder = path.dirname(file);
   const ledgerPath = path.join(folder, LEDGER);
+  const review = createReview(api, folder);
+  await review.restore();
 
   // own: ids made while this half ran. sent: id --> how many replies it had when
   // it went to Claude; a reopen adds one, which makes it due again.
@@ -175,6 +179,8 @@ export async function activate(api) {
     const reply = (data) => api.host.notify('reply', { id: call.id, ...data });
     try {
       if (call.type === 'send') return await sendComments(call.id, typeof call.text === 'string' ? call.text : '');
+      if (call.type === 'show-diff') return reply({ ok: true, result: await review.show(call) });
+      if (call.type === 'clear-diff') return reply({ ok: true, result: await review.clear(call) });
       if (call.type !== 'resolve') return reply({ ok: false, error: `unknown call ${String(call.type).slice(0, 32)}` });
       // Claude may handle only what it was sent: a planted comment never reached it.
       if (!ledger.sent.has(call.comment)) return reply({ ok: false, error: `comment ${String(call.comment).slice(0, 32)} was not sent to Claude` });
@@ -194,11 +200,14 @@ export async function activate(api) {
    * the request, since a long review would not fit on one stdout line.
    */
   async function sendComments(id, text) {
-    const batch = pending.map(({ id: cid, path: rel, location, quote, text: said, replies, author }) => ({
+    const batch = pending.map(({ id: cid, path: rel, location, quote, text: said, replies, author, removed }) => ({
       id: cid,
       path: rel,
+      // a file of a reviewed repo, which Claude knows by its own path
+      ...(review.fileOf(rel) && { file: review.fileOf(rel) }),
       location,
       quote,
+      ...(removed && { removed: true }),
       text: said,
       author,
       replies,

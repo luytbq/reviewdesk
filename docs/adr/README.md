@@ -12,6 +12,7 @@ Security decisions always live in security.md, even when they belong to a featur
 | [document-types.md](document-types.md) | File type plugins, what they do and what the core does for them, which types ship |
 | [comments.md](comments.md) | Where comments live, their format, anchoring, lifecycle, how they are resolved |
 | [diffs.md](diffs.md) | Showing a change inside the file, the diff store plugins push to, the git plugin |
+| [roots.md](roots.md) | The served folder and the roots a plugin adds next to it |
 | [plugins.md](plugins.md) | What plugins are for, installing and enabling them, loading them at run time |
 | [security.md](security.md) | Every security decision, by area |
 | [code-layout.md](code-layout.md) | The repo, the source layout, the dependency rule |
